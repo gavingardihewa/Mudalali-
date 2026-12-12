@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { formatLKR, cleanPhoneForWhatsApp } from '../utils/formatters';
+import { formatLKR, cleanPhoneForWhatsApp, copyTextToClipboard } from '../utils/formatters';
 import {
   Sparkles,
   AlertTriangle,
@@ -84,11 +84,11 @@ export const SmartAssistantModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
               <Sparkles className="w-5 h-5 text-amber-500" />
             </div>
             <div>
@@ -110,7 +110,7 @@ export const SmartAssistantModal: React.FC = () => {
           </div>
           <button
             onClick={() => setIsAssistantModalOpen(false)}
-            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -138,7 +138,7 @@ export const SmartAssistantModal: React.FC = () => {
         </div>
 
         {/* Tab switch */}
-        <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold my-4">
+        <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold my-4 overflow-x-auto gap-1">
           <button
             onClick={() => setActiveTabState('insights')}
             className={`flex-1 py-1.5 rounded-lg transition-colors ${
@@ -228,7 +228,7 @@ export const SmartAssistantModal: React.FC = () => {
 
         {activeTab === 'sms_composer' && (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                   Recipient Debtor
@@ -325,9 +325,12 @@ export const SmartAssistantModal: React.FC = () => {
                 <span>Send via WhatsApp</span>
               </a>
               <button
-                onClick={() => {
-                  navigator.clipboard.writeText(generateDynamicSms());
-                  showToast('Copied message to clipboard!', 'success');
+                onClick={async () => {
+                  const ok = await copyTextToClipboard(generateDynamicSms());
+                  showToast(
+                    ok ? 'Copied message to clipboard!' : 'Copy unavailable on this browser.',
+                    ok ? 'success' : 'error'
+                  );
                 }}
                 className="px-3 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-semibold"
               >

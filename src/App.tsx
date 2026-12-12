@@ -19,6 +19,7 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { DailyDrawerModal } from './components/DailyDrawerModal';
 import { InterBranchTransferModal } from './components/InterBranchTransferModal';
 import { SmartAssistantModal } from './components/SmartAssistantModal';
+import { CloudBackupModal } from './components/CloudBackupModal';
 import { BootScreen } from './components/BootScreen';
 import { ProfileLoginScreen } from './components/ProfileLoginScreen';
 import { Smartphone, Monitor } from 'lucide-react';
@@ -28,7 +29,7 @@ const MainContent: React.FC = () => {
   const [isMobileFrameMode, setIsMobileFrameMode] = useState(false);
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors">
+    <div className="min-h-dvh bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors overflow-x-clip">
       {/* Device Frame Viewport Toggle (Visible only on lg+ screens for testing) */}
       <div className="hidden 2xl:flex fixed bottom-6 right-6 z-50 bg-slate-900 text-white p-1 rounded-2xl shadow-xl items-center gap-1 border border-slate-700 text-xs">
         <button
@@ -84,10 +85,15 @@ const MainContent: React.FC = () => {
       <DailyDrawerModal />
       <InterBranchTransferModal />
       <SmartAssistantModal />
+      <CloudBackupModal />
 
       {/* In-App Floating Toast Notification (replaces window.alert) */}
       {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top duration-200 max-w-md w-11/12">
+        <div
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] animate-in fade-in slide-in-from-top duration-200 max-w-md w-11/12 pt-safe pointer-events-none"
+          role="status"
+          aria-live="polite"
+        >
           <div
             className={`px-4 py-3 rounded-2xl shadow-xl border text-xs font-semibold flex items-center justify-between gap-3 ${
               toast.type === 'error'

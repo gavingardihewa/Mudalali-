@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { DailyExpense } from '../types';
 import { formatLKR } from '../utils/formatters';
@@ -28,6 +28,7 @@ export const DailyDrawerModal: React.FC = () => {
     reopenDailyDrawer,
     branches,
     currentBranchId,
+    currentUser,
     showToast
   } = useApp();
 
@@ -41,7 +42,19 @@ export const DailyDrawerModal: React.FC = () => {
 
   // Closing cash form
   const [countedCash, setCountedCash] = useState<string>(dailyDrawer.expectedClosingCash.toString());
-  const [closedByName, setClosedByName] = useState('Mudalali (Owner)');
+  const [closedByName, setClosedByName] = useState(currentUser?.displayName || 'Mudalali (Owner)');
+
+  useEffect(() => {
+    if (isDailyDrawerOpen) {
+      setCountedCash(String(dailyDrawer.expectedClosingCash));
+    }
+  }, [isDailyDrawerOpen, dailyDrawer.expectedClosingCash]);
+
+  useEffect(() => {
+    if (currentUser?.displayName) {
+      setClosedByName(currentUser.displayName);
+    }
+  }, [currentUser?.displayName]);
 
   if (!isDailyDrawerOpen) return null;
 
@@ -70,22 +83,22 @@ export const DailyDrawerModal: React.FC = () => {
   const handleCloseDrawer = (e: React.FormEvent) => {
     e.preventDefault();
     const actual = parseFloat(countedCash);
-    if (isNaN(actual)) {
-      showToast('Please enter counted physical cash.', 'error');
+    if (!Number.isFinite(actual) || actual < 0) {
+      showToast('Please enter a valid non-negative physical cash count.', 'error');
       return;
     }
 
-    closeDailyDrawer(actual, closedByName);
+    closeDailyDrawer(actual, closedByName.trim() || 'Mudalali (Owner)');
     setActiveTab('summary');
     showToast('Daily drawer closed and reconciled successfully!', 'success');
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
               <Wallet className="w-5 h-5" />
             </div>
             <div>
@@ -99,14 +112,14 @@ export const DailyDrawerModal: React.FC = () => {
           </div>
           <button
             onClick={() => setIsDailyDrawerOpen(false)}
-            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tab switch */}
-        <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold my-4">
+        <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold my-4 overflow-x-auto gap-1">
           <button
             onClick={() => setActiveTab('summary')}
             className={`flex-1 py-1.5 rounded-lg transition-colors ${

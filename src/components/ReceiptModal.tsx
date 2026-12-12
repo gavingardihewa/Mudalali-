@@ -40,12 +40,14 @@ export const ReceiptModal: React.FC = () => {
   };
 
   const handlePrint = () => {
-    window.print();
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 print:p-0 print:bg-white">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-sm w-full max-h-[95vh] overflow-y-auto animate-in zoom-in-95 duration-150 print:border-none print:shadow-none print:max-w-none print:w-full">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe print:p-0 print:bg-white">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-sm w-full max-h-[92dvh] overflow-y-auto animate-in zoom-in-95 duration-150 print:border-none print:shadow-none print:max-w-none print:w-full">
         {/* Modal Controls (Hidden in Print) */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 print:hidden">
           <div className="flex items-center gap-1.5 text-emerald-600 font-bold text-xs">
@@ -54,9 +56,9 @@ export const ReceiptModal: React.FC = () => {
           </div>
           <button
             onClick={() => setActiveReceipt(null)}
-            className="w-7 h-7 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -190,7 +192,7 @@ export const ReceiptModal: React.FC = () => {
 
         {/* Action Buttons (Print / WhatsApp / Done) */}
         <div className="flex flex-col gap-2 pt-1 print:hidden">
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <button
               onClick={handlePrint}
               className="flex-1 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 hover:bg-slate-200 transition-colors"
@@ -212,13 +214,13 @@ export const ReceiptModal: React.FC = () => {
                 <span>WhatsApp Bill</span>
               </a>
             ) : (
-              <div className="flex-1 flex items-center gap-1">
+              <div className="flex-1 flex items-center gap-1.5 min-w-0">
                 <input
                   type="text"
                   placeholder="07x-xxxxxxx"
                   value={customWhatsAppPhone}
                   onChange={e => setCustomWhatsAppPhone(e.target.value)}
-                  className="w-24 px-2 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  className="flex-1 min-w-0 px-2.5 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
                 <a
                   href={`https://wa.me/${cleanPhoneForWhatsApp(customWhatsAppPhone || '0770000000')}?text=${encodeURIComponent(
@@ -226,7 +228,7 @@ export const ReceiptModal: React.FC = () => {
                   )}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1 shadow-xs transition-colors"
+                  className="px-3 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1 shadow-xs transition-colors shrink-0"
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
                   <span>Send</span>

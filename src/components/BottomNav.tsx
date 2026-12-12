@@ -19,7 +19,8 @@ import {
   Moon,
   Calculator,
   Crown,
-  LogOut
+  LogOut,
+  Cloud
 } from 'lucide-react';
 
 export const BottomNav: React.FC = () => {
@@ -39,7 +40,8 @@ export const BottomNav: React.FC = () => {
     showToast,
     currentUser,
     setIsLoginScreenOpen,
-    logoutProfile
+    logoutProfile,
+    setIsBackupModalOpen
   } = useApp();
 
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
@@ -66,7 +68,7 @@ export const BottomNav: React.FC = () => {
           onClick={() => setIsMoreMenuOpen(false)}
         >
           <div
-            className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border-t sm:border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md mx-auto w-full max-h-[84vh] sm:max-h-[80vh] flex flex-col animate-in slide-in-from-bottom duration-200 overflow-hidden"
+            className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border-t sm:border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md mx-auto w-full max-h-[84dvh] sm:max-h-[80dvh] flex flex-col animate-in slide-in-from-bottom duration-200 overflow-hidden pb-safe"
             onClick={e => e.stopPropagation()}
           >
             {/* Sheet Header (Fixed) */}
@@ -86,10 +88,11 @@ export const BottomNav: React.FC = () => {
                 </div>
                 <button
                   onClick={() => setIsMoreMenuOpen(false)}
-                  className="w-7 h-7 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer shrink-0"
                   title="Close"
+                  aria-label="Close menu"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -329,6 +332,26 @@ export const BottomNav: React.FC = () => {
                   </div>
                 </button>
 
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    setIsBackupModalOpen(true);
+                  }}
+                  className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 text-left flex items-start gap-2.5 transition-colors cursor-pointer"
+                >
+                  <div className="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                    <Cloud className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
+                      {language === 'si' ? 'වලාකුළු උපස්ථය' : language === 'ta' ? 'கிளவுட் காப்பு' : 'Cloud Backup'}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {language === 'si' ? 'JSON සහ හැඹිලි ප්‍රතිසාධනය' : language === 'ta' ? 'JSON சேமிப்பு & மீட்பு' : 'JSON Vault & Cache'}
+                    </div>
+                  </div>
+                </button>
+
                 {/* Mobile Branch Switcher Card */}
                 <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 text-left flex items-start gap-2.5">
                   <div className="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
@@ -406,10 +429,11 @@ export const BottomNav: React.FC = () => {
                         setIsMoreMenuOpen(false);
                         logoutProfile();
                       }}
-                      className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      className="min-w-[36px] min-h-[36px] p-2 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer flex items-center justify-center"
                       title="Sign Out"
+                      aria-label="Sign out"
                     >
-                      <LogOut className="w-3.5 h-3.5" />
+                      <LogOut className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -524,6 +548,14 @@ export const BottomNav: React.FC = () => {
             >
               <Wallet className="w-3.5 h-3.5 text-emerald-600" />
               <span>{language === 'si' ? 'පොඩි පොත' : language === 'ta' ? 'பணப்பெட்டி' : 'Podi Potha (Drawer)'}</span>
+            </button>
+
+            <button
+              onClick={() => setIsBackupModalOpen(true)}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap cursor-pointer"
+            >
+              <Cloud className="w-3.5 h-3.5 text-amber-500" />
+              <span>{language === 'si' ? 'වලාකුළු උපස්ථය' : language === 'ta' ? 'கிளவுட் காப்பு' : 'Cloud Backup'}</span>
             </button>
           </nav>
         </div>

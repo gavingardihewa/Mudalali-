@@ -151,7 +151,7 @@ export const BootScreen: React.FC<BootScreenProps> = ({ onDismiss }) => {
 
   return (
     <div
-      className={`fixed inset-0 z-50 bg-slate-950 text-slate-100 flex flex-col justify-between overflow-hidden selection:bg-amber-500 selection:text-slate-950 font-sans transition-opacity duration-500 ${
+      className={`fixed inset-0 z-50 min-h-dvh bg-slate-950 text-slate-100 flex flex-col justify-between overflow-y-auto overscroll-contain pt-safe pb-safe selection:bg-amber-500 selection:text-slate-950 font-sans transition-opacity duration-500 ${
         isFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >

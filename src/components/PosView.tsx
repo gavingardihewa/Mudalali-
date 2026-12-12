@@ -28,7 +28,8 @@ export const PosView: React.FC = () => {
     creditCustomers,
     recordSale,
     language,
-    showToast
+    showToast,
+    currentUser
   } = useApp();
 
   // If currentBranchId is 'all', default to 'pettah' for billing
@@ -48,6 +49,7 @@ export const PosView: React.FC = () => {
   const [selectedCreditCustomerId, setSelectedCreditCustomerId] = useState<string>('');
   const [chequeNumber, setChequeNumber] = useState('');
   const [chequeBank, setChequeBank] = useState('Commercial Bank of Ceylon');
+  const [lankaPayRef, setLankaPayRef] = useState('');
 
   // Filter products by category and search
   const categories = [
@@ -68,11 +70,32 @@ export const PosView: React.FC = () => {
     return matchesSearch && matchesCat;
   });
 
+  const handleSwitchPricingMode = (mode: 'retail' | 'wholesale') => {
+    setPricingMode(mode);
+    setCart(prev =>
+      prev.map(item => ({
+        ...item,
+        unitPrice: mode === 'wholesale' ? item.product.wholesalePrice : item.product.retailPrice
+      }))
+    );
+  };
+
   const addToCart = (product: Product) => {
+    const branchStock = product.stocks[billingBranch] || 0;
+    if (branchStock <= 0) {
+      showToast(`${product.name} is out of stock at this branch.`, 'error');
+      return;
+    }
+    const existing = cart.find(item => item.product.id === product.id);
+    if (existing && existing.quantity >= branchStock) {
+      showToast(`Max available stock (${branchStock} ${product.unit}) reached for this branch.`, 'error');
+      return;
+    }
     const unitPrice = pricingMode === 'wholesale' ? product.wholesalePrice : product.retailPrice;
     setCart(prev => {
-      const existing = prev.find(item => item.product.id === product.id);
-      if (existing) {
+      const current = prev.find(item => item.product.id === product.id);
+      if (current) {
+        if (current.quantity >= branchStock) return prev;
         return prev.map(item =>
           item.product.id === product.id
             ? { ...item, quantity: item.quantity + 1, unitPrice }
@@ -84,11 +107,19 @@ export const PosView: React.FC = () => {
   };
 
   const updateQuantity = (productId: string, delta: number) => {
+    const existing = cart.find(item => item.product.id === productId);
+    if (!existing) return;
+    const branchStock = existing.product.stocks[billingBranch] || 0;
+    if (delta > 0 && existing.quantity >= branchStock) {
+      showToast(`Only ${branchStock} ${existing.product.unit} available in this branch.`, 'error');
+      return;
+    }
     setCart(prev =>
       prev
         .map(item => {
           if (item.product.id === productId) {
-            const newQty = item.quantity + delta;
+            const maxAllowed = item.product.stocks[billingBranch] || 0;
+            const newQty = Math.min(maxAllowed, item.quantity + delta);
             return newQty > 0 ? { ...item, quantity: newQty } : null;
           }
           return item;
@@ -152,9 +183,9 @@ export const PosView: React.FC = () => {
         creditCustomerId: paymentMethod === 'credit' ? selectedCreditCustomerId : undefined,
         chequeNumber: paymentMethod === 'cheque' ? chequeNumber : undefined,
         chequeBank: paymentMethod === 'cheque' ? chequeBank : undefined,
-        lankaPayRef: paymentMethod === 'lankapay_qr' ? `LP-${Date.now().toString().slice(-6)}` : undefined
+        lankaPayRef: paymentMethod === 'lankapay_qr' ? (lankaPayRef || `LP-${Date.now().toString().slice(-6)}`) : undefined
       },
-      cashierName: 'Mudalali (Admin)',
+      cashierName: currentUser?.displayName || 'Mudalali (Admin)',
       isCreditSale: paymentMethod === 'credit'
     });
 
@@ -164,10 +195,11 @@ export const PosView: React.FC = () => {
     setCashTendered('');
     setCustomerName('');
     setCustomerPhone('');
+    setLankaPayRef('');
   };
 
   return (
-    <div className="pb-24 max-w-7xl mx-auto">
+    <div className="pb-28 lg:pb-12 max-w-7xl mx-auto">
       {/* Top POS Header Bar */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 mb-4 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -189,11 +221,11 @@ export const PosView: React.FC = () => {
           </div>
 
           {/* Pricing Mode Toggle & Branch Selector */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-1 text-xs font-semibold">
               <button
-                onClick={() => setPricingMode('retail')}
-                className={`px-3 py-1.5 rounded-lg transition-colors ${
+                onClick={() => handleSwitchPricingMode('retail')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
                   pricingMode === 'retail'
                     ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-500 hover:text-slate-900'
@@ -202,8 +234,8 @@ export const PosView: React.FC = () => {
                 Retail (සිල්ලර)
               </button>
               <button
-                onClick={() => setPricingMode('wholesale')}
-                className={`px-3 py-1.5 rounded-lg transition-colors ${
+                onClick={() => handleSwitchPricingMode('wholesale')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
                   pricingMode === 'wholesale'
                     ? 'bg-amber-500 text-slate-950 shadow-xs'
                     : 'text-slate-500 hover:text-slate-900'
@@ -382,18 +414,20 @@ export const PosView: React.FC = () => {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         onClick={() => updateQuantity(item.product.id, -1)}
-                        className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 flex items-center justify-center hover:bg-slate-200"
+                        className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-slate-200 cursor-pointer"
+                        aria-label="Decrease quantity"
                       >
-                        <Minus className="w-3 h-3" />
+                        <Minus className="w-3.5 h-3.5" />
                       </button>
                       <span className="w-6 text-center text-xs font-bold tabular-nums">
                         {item.quantity}
                       </span>
                       <button
                         onClick={() => updateQuantity(item.product.id, 1)}
-                        className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 flex items-center justify-center hover:bg-slate-200"
+                        className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-slate-200 cursor-pointer"
+                        aria-label="Increase quantity"
                       >
-                        <Plus className="w-3 h-3" />
+                        <Plus className="w-3.5 h-3.5" />
                       </button>
                     </div>
 
@@ -426,8 +460,11 @@ export const PosView: React.FC = () => {
             {/* Primary Action Button */}
             <button
               disabled={cart.length === 0}
-              onClick={() => setIsCheckoutOpen(true)}
-              className="w-full mt-4 py-3 bg-slate-900 dark:bg-amber-600 hover:bg-slate-800 dark:hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm rounded-xl flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98]"
+              onClick={() => {
+                setLankaPayRef(`LP-${Date.now().toString().slice(-6)}`);
+                setIsCheckoutOpen(true);
+              }}
+              className="w-full mt-4 py-3 bg-slate-900 dark:bg-amber-600 hover:bg-slate-800 dark:hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm rounded-xl flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98] cursor-pointer"
             >
               <Banknote className="w-4 h-4" />
               <span>Checkout & Bill ({formatLKR(total)})</span>
@@ -438,8 +475,8 @@ export const PosView: React.FC = () => {
 
       {/* Checkout Drawer / Modal */}
       {isCheckoutOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
@@ -451,7 +488,8 @@ export const PosView: React.FC = () => {
               </div>
               <button
                 onClick={() => setIsCheckoutOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+                aria-label="Close checkout"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -566,7 +604,7 @@ export const PosView: React.FC = () => {
                   </div>
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  Ref: LP-{Date.now().toString().slice(-6)} · Amount: {formatLKR(total)}
+                  Ref: {lankaPayRef || 'LP-READY'} · Amount: {formatLKR(total)}
                 </div>
               </div>
             )}
@@ -601,7 +639,7 @@ export const PosView: React.FC = () => {
                 <div className="text-xs font-bold text-sky-900 dark:text-sky-200">
                   Received Cheque Details (චෙක්පත් විස්තර)
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
                     placeholder="Cheque No (e.g. 784920)"
@@ -627,7 +665,7 @@ export const PosView: React.FC = () => {
             )}
 
             {/* Customer Contact details */}
-            <div className="grid grid-cols-2 gap-2 mb-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
               <input
                 type="text"
                 placeholder="Customer Name (Optional)"

@@ -290,6 +290,27 @@ export interface UserProfile {
   };
 }
 
+export type BiometricAuthenticatorMode = 'webauthn' | 'passkey-vault';
+
+export interface BiometricProfileStatus {
+  role: UserRole;
+  enrolled: boolean;
+  credentialCount: number;
+  deviceLabel: string | null;
+  mode: BiometricAuthenticatorMode | null;
+  enrolledAt: string | null;
+  lastUsedAt: string | null;
+  requireTwoFactor: boolean;
+}
+
+export interface BiometricCapabilityInfo {
+  webAuthnSupported: boolean;
+  platformAuthenticatorAvailable: boolean;
+  inEmbeddedFrame: boolean;
+  biometricLabel: string;
+  platformKind: 'faceid' | 'touchid' | 'biometric' | 'passkey';
+}
+
 export interface DebtorRiskAssessment {
   customerId: string;
   name: string;
@@ -418,3 +439,64 @@ export interface BackendAnalyticsReport {
   };
 }
 
+export interface BusinessDataSnapshot {
+  products: Product[];
+  creditCustomers: CreditCustomer[];
+  instalmentPlans: InstalmentPlan[];
+  cheques: Cheque[];
+  sales: Sale[];
+  stockTransfers: StockTransfer[];
+  dailyExpenses: DailyExpense[];
+  dailyDrawer: DailyDrawer;
+  suppliers: Supplier[];
+  settings?: {
+    currentBranchId: 'all' | BranchId;
+    language: Language;
+    theme: ThemeMode;
+  };
+}
+
+export interface EncryptedPayloadBlock {
+  algorithm: 'AES-GCM-256';
+  kdf: 'PBKDF2-SHA256';
+  iterations: number;
+  saltBase64: string;
+  ivBase64: string;
+  ciphertextBase64: string;
+}
+
+export interface BackupRecordCounts {
+  products: number;
+  creditCustomers: number;
+  instalmentPlans: number;
+  cheques: number;
+  sales: number;
+  stockTransfers: number;
+  dailyExpenses: number;
+  suppliers: number;
+}
+
+export interface MudalaliBackupEnvelope {
+  schemaVersion: 'mudalali-backup-v1';
+  backupId: string;
+  label: string;
+  createdAt: string;
+  createdBy: string;
+  encrypted: boolean;
+  checksumSha256: string;
+  counts: BackupRecordCounts;
+  data?: BusinessDataSnapshot;
+  encryptedPayload?: EncryptedPayloadBlock;
+}
+
+export interface BackupCacheEntryMeta {
+  backupId: string;
+  label: string;
+  createdAt: string;
+  createdBy: string;
+  encrypted: boolean;
+  checksumSha256: string;
+  sizeBytes: number;
+  storageEngine: 'cache-api' | 'indexeddb' | 'local-storage';
+  counts: BackupRecordCounts;
+}

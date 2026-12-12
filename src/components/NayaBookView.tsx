@@ -1,23 +1,24 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { CreditCustomer, BranchId } from '../types';
-import { formatLKR, cleanPhoneForWhatsApp, getSinhalaReminderText, getSinglishReminderText, getEnglishReminderText, getTamilReminderText, getCustomerReminderText } from '../utils/formatters';
+import { BranchId } from '../types';
+import { formatLKR, getPaymentReceiptText } from '../utils/formatters';
+import { sendWhatsAppMessageApi } from '../utils/whatsappClient';
+import {
+  WhatsAppBatchRecipient,
+  WhatsAppDispatchModal,
+  WhatsAppTargetPayload
+} from './WhatsAppDispatchModal';
 import {
   Search,
   UserPlus,
   BookOpen,
   MessageCircle,
   Phone,
-  Clock,
-  ShieldCheck,
-  ShieldAlert,
   ArrowDownLeft,
   ArrowUpRight,
-  ChevronRight,
   X,
-  CreditCard,
-  Building2,
-  FileSpreadsheet
+  Send,
+  Receipt
 } from 'lucide-react';
 
 export const NayaBookView: React.FC = () => {
@@ -28,20 +29,24 @@ export const NayaBookView: React.FC = () => {
     addCreditCustomer,
     branches,
     language,
+    authToken,
     showToast
   } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTrust, setFilterTrust] = useState<'all' | 'Watchlist' | 'High'>('all');
-  const [selectedCustomer, setSelectedCustomer] = useState<CreditCustomer | null>(null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const selectedCustomer = creditCustomers.find(c => c.id === selectedCustomerId) || null;
 
   // Modals
   const [isNewDebtorModalOpen, setIsNewDebtorModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
-  const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
+  const [autoSendReceipt, setAutoSendReceipt] = useState(true);
+  const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
+  const [whatsAppTarget, setWhatsAppTarget] = useState<WhatsAppTargetPayload | null>(null);
+  const [whatsAppBatch, setWhatsAppBatch] = useState<WhatsAppBatchRecipient[] | null>(null);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
-  const [reminderLang, setReminderLang] = useState<'si' | 'ta' | 'singlish' | 'en'>(language === 'ta' ? 'ta' : 'si');
 
   // New Debtor Form state
   const [newCustName, setNewCustName] = useState('');
@@ -65,7 +70,46 @@ export const NayaBookView: React.FC = () => {
 
   const totalOutstanding = filteredCustomers.reduce((sum, c) => sum + c.totalOutstanding, 0);
 
-  const handleRecordPayment = () => {
+  const outstandingDebtors = filteredCustomers.filter(c => c.totalOutstanding > 0);
+
+  const openCustomerWhatsApp = (
+    customer: (typeof creditCustomers)[number],
+    initialMode: 'reminder' | 'receipt',
+    txOverride?: { referenceNo: string; amount: number; date: string; note?: string; balanceAfter?: number }
+  ) => {
+    const latestPayment = txOverride || customer.transactions.find(tx => tx.type === 'payment');
+    setWhatsAppBatch(null);
+    setWhatsAppTarget({
+      contextModule: 'naya',
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      initialMode,
+      storeName: 'Mudalali Wholesale & Retail',
+      dueAmount: customer.totalOutstanding,
+      dueDate: new Date().toLocaleDateString('en-GB'),
+      receiptNo: latestPayment?.referenceNo,
+      amountPaid: latestPayment?.amount,
+      remainingBalance: latestPayment?.balanceAfter ?? customer.totalOutstanding,
+      paidDate: latestPayment?.date,
+      itemOrNote: latestPayment?.note
+    });
+    setWhatsAppModalOpen(true);
+  };
+
+  const openBatchWhatsApp = () => {
+    const recipients: WhatsAppBatchRecipient[] = outstandingDebtors.map(c => ({
+      customerName: c.name,
+      phone: c.phone,
+      dueAmount: c.totalOutstanding,
+      dueDate: new Date().toLocaleDateString('en-GB'),
+      referenceNo: c.id
+    }));
+    setWhatsAppTarget(null);
+    setWhatsAppBatch(recipients);
+    setWhatsAppModalOpen(true);
+  };
+
+  const handleRecordPayment = async () => {
     if (!selectedCustomer) return;
     const amount = parseFloat(paymentAmount);
     if (!amount || amount <= 0) {
@@ -73,20 +117,66 @@ export const NayaBookView: React.FC = () => {
       return;
     }
 
-    recordCreditPayment(selectedCustomer.id, amount, paymentNote || 'Cash settlement received');
+    const noteText = paymentNote || 'Cash settlement received';
+    const remainingAfter = Math.max(0, selectedCustomer.totalOutstanding - amount);
+    const todayStr = new Date().toISOString().split('T')[0];
+    const recNo = recordCreditPayment(selectedCustomer.id, amount, noteText);
+
     setIsPaymentModalOpen(false);
     setPaymentAmount('');
     setPaymentNote('');
-    showToast(`Payment of Rs. ${amount.toLocaleString()} recorded successfully!`, 'success');
 
-    // Update selected customer view
-    const updated = creditCustomers.find(c => c.id === selectedCustomer.id);
-    if (updated) {
-      setSelectedCustomer({
-        ...updated,
-        totalOutstanding: Math.max(0, updated.totalOutstanding - amount)
+    if (autoSendReceipt && recNo) {
+      const msgLang = language === 'ta' ? 'ta' : language === 'si' ? 'si' : 'en';
+      const receiptText = getPaymentReceiptText({
+        lang: msgLang,
+        customerName: selectedCustomer.name,
+        amountPaid: amount,
+        remainingBalance: remainingAfter,
+        receiptNo: recNo,
+        paidDate: todayStr,
+        storeName: 'Mudalali Wholesale & Retail',
+        itemOrNote: noteText
       });
+
+      const res = await sendWhatsAppMessageApi(
+        {
+          toPhone: selectedCustomer.phone,
+          customerName: selectedCustomer.name,
+          messageType: 'receipt',
+          messageText: receiptText,
+          language: msgLang,
+          referenceNo: recNo,
+          amount,
+          remainingBalance: remainingAfter,
+          contextModule: 'naya'
+        },
+        authToken
+      );
+
+      if (res.ok && res.dispatch?.deliveryChannel === 'cloud-api') {
+        showToast(
+          `Payment Rs. ${amount.toLocaleString()} saved & WhatsApp Receipt (${recNo}) sent!`,
+          'success'
+        );
+        return;
+      }
+
+      showToast(
+        `Payment Rs. ${amount.toLocaleString()} recorded (${recNo}). WhatsApp receipt ready!`,
+        'success'
+      );
+      openCustomerWhatsApp(selectedCustomer, 'receipt', {
+        referenceNo: recNo,
+        amount,
+        date: todayStr,
+        note: noteText,
+        balanceAfter: remainingAfter
+      });
+      return;
     }
+
+    showToast(`Payment of Rs. ${amount.toLocaleString()} recorded successfully!`, 'success');
   };
 
   const handleCreateDebtor = (e: React.FormEvent) => {
@@ -114,7 +204,7 @@ export const NayaBookView: React.FC = () => {
   };
 
   return (
-    <div className="pb-24 max-w-7xl mx-auto space-y-4">
+    <div className="pb-28 lg:pb-12 max-w-7xl mx-auto space-y-4">
       {/* Top Banner / Naya Potha Header */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -135,10 +225,20 @@ export const NayaBookView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {outstandingDebtors.length > 0 && (
+              <button
+                type="button"
+                onClick={openBatchWhatsApp}
+                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>WhatsApp Reminders ({outstandingDebtors.length})</span>
+              </button>
+            )}
             <button
               onClick={() => setIsNewDebtorModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl shadow-xs transition-colors"
+              className="flex items-center gap-1.5 px-3 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>{language === 'si' ? 'නව ණය ගැතියා' : language === 'ta' ? 'புதிய கடன் வாடிக்கையாளர்' : 'New Credit Debtor'}</span>
@@ -223,12 +323,13 @@ export const NayaBookView: React.FC = () => {
           {filteredCustomers.map(cust => {
             const isSelected = selectedCustomer?.id === cust.id;
             const branchName = branches.find(b => b.id === cust.branchId)?.name.split(' ')[0];
-            const percentOfLimit = Math.min(100, (cust.totalOutstanding / cust.creditLimit) * 100);
+            const percentOfLimit =
+              cust.creditLimit > 0 ? Math.min(100, (cust.totalOutstanding / cust.creditLimit) * 100) : 0;
 
             return (
               <div
                 key={cust.id}
-                onClick={() => setSelectedCustomer(cust)}
+                onClick={() => setSelectedCustomerId(cust.id)}
                 className={`p-4 bg-white dark:bg-slate-900 rounded-2xl border transition-all cursor-pointer text-left ${
                   isSelected
                     ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/20 dark:bg-amber-950/20'
@@ -305,10 +406,10 @@ export const NayaBookView: React.FC = () => {
                     <button
                       onClick={e => {
                         e.stopPropagation();
-                        setSelectedCustomer(cust);
-                        setIsReminderModalOpen(true);
+                        setSelectedCustomerId(cust.id);
+                        openCustomerWhatsApp(cust, 'reminder');
                       }}
-                      className="px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 flex items-center gap-1"
+                      className="px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 flex items-center gap-1 cursor-pointer"
                     >
                       <MessageCircle className="w-3 h-3" />
                       <span>WhatsApp</span>
@@ -316,7 +417,7 @@ export const NayaBookView: React.FC = () => {
                     <button
                       onClick={e => {
                         e.stopPropagation();
-                        setSelectedCustomer(cust);
+                        setSelectedCustomerId(cust.id);
                         setIsPaymentModalOpen(true);
                       }}
                       className="px-3 py-1 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-lg hover:bg-slate-800"
@@ -417,8 +518,30 @@ export const NayaBookView: React.FC = () => {
                         </div>
                       )}
 
-                      <div className="text-[10px] text-slate-400 mt-1 text-right">
-                        Balance After: {formatLKR(tx.balanceAfter)}
+                      <div className="flex items-center justify-between mt-1.5">
+                        {tx.type === 'payment' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openCustomerWhatsApp(selectedCustomer, 'receipt', {
+                                referenceNo: tx.referenceNo,
+                                amount: tx.amount,
+                                date: tx.date,
+                                note: tx.note,
+                                balanceAfter: tx.balanceAfter
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            <Receipt className="w-3 h-3" />
+                            <span>Send WhatsApp Receipt</span>
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                        <div className="text-[10px] text-slate-400 text-right tabular-nums">
+                          Balance After: {formatLKR(tx.balanceAfter)}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -441,20 +564,21 @@ export const NayaBookView: React.FC = () => {
 
       {/* Record Payment Modal */}
       {isPaymentModalOpen && selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
                   Record Credit Settlement
                 </h3>
-                <div className="text-xs text-slate-500">
+                <div className="text-xs text-slate-500 truncate">
                   Debtor: {selectedCustomer.name} (Debt: {formatLKR(selectedCustomer.totalOutstanding)})
                 </div>
               </div>
               <button
                 onClick={() => setIsPaymentModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+                aria-label="Close payment modal"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -495,6 +619,18 @@ export const NayaBookView: React.FC = () => {
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
                 />
               </div>
+
+              <label className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 text-xs text-emerald-900 dark:text-emerald-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSendReceipt}
+                  onChange={e => setAutoSendReceipt(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span className="font-semibold">
+                  Send WhatsApp payment receipt automatically on confirm
+                </span>
+              </label>
             </div>
 
             <div className="flex gap-2">
@@ -515,140 +651,27 @@ export const NayaBookView: React.FC = () => {
         </div>
       )}
 
-      {/* WhatsApp Reminder Modal */}
-      {isReminderModalOpen && selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div>
-                <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
-                  Send WhatsApp Reminder
-                </h3>
-                <div className="text-xs text-slate-500">
-                  {selectedCustomer.name} · {selectedCustomer.phone}
-                </div>
-              </div>
-              <button
-                onClick={() => setIsReminderModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Language toggle for reminder */}
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold my-3">
-              <button
-                type="button"
-                onClick={() => setReminderLang('si')}
-                className={`flex-1 py-1 rounded-lg transition-colors ${
-                  reminderLang === 'si' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-500'
-                }`}
-              >
-                සිංහල
-              </button>
-              <button
-                type="button"
-                onClick={() => setReminderLang('ta')}
-                className={`flex-1 py-1 rounded-lg transition-colors ${
-                  reminderLang === 'ta' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-500'
-                }`}
-              >
-                தமிழ்
-              </button>
-              <button
-                type="button"
-                onClick={() => setReminderLang('en')}
-                className={`flex-1 py-1 rounded-lg transition-colors ${
-                  reminderLang === 'en' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-500'
-                }`}
-              >
-                English
-              </button>
-              <button
-                type="button"
-                onClick={() => setReminderLang('singlish')}
-                className={`flex-1 py-1 rounded-lg transition-colors ${
-                  reminderLang === 'singlish' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-500'
-                }`}
-              >
-                Singlish
-              </button>
-            </div>
-
-            <div className="space-y-3 my-3">
-              <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl text-xs">
-                <div className="font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
-                  <span>
-                    {reminderLang === 'si' ? 'Sinhala Notice (සිංහල)' : reminderLang === 'ta' ? 'Tamil Notice (தமிழ்)' : reminderLang === 'en' ? 'English Notice' : 'Singlish Notice'}:
-                  </span>
-                  <span className="text-[10px] text-emerald-600 font-semibold">1-Tap Ready</span>
-                </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed">
-                  {getCustomerReminderText(
-                    reminderLang,
-                    selectedCustomer.name,
-                    selectedCustomer.totalOutstanding,
-                    new Date().toLocaleDateString('en-GB'),
-                    'Mudalali Wholesale & Retail'
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <a
-                href={`https://wa.me/${cleanPhoneForWhatsApp(selectedCustomer.phone)}?text=${encodeURIComponent(
-                  getCustomerReminderText(
-                    reminderLang,
-                    selectedCustomer.name,
-                    selectedCustomer.totalOutstanding,
-                    new Date().toLocaleDateString('en-GB'),
-                    'Mudalali Wholesale & Retail'
-                  )
-                )}`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>
-                  {reminderLang === 'ta' ? 'வாட்ஸ்அப் அனுப்பு' : reminderLang === 'si' ? 'වට්ස්ඇප් යවන්න' : 'Open WhatsApp'}
-                </span>
-              </a>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(
-                    getCustomerReminderText(
-                      reminderLang,
-                      selectedCustomer.name,
-                      selectedCustomer.totalOutstanding,
-                      new Date().toLocaleDateString('en-GB'),
-                      'Mudalali Wholesale & Retail'
-                    )
-                  );
-                  showToast('Reminder copied to clipboard!', 'success');
-                }}
-                className="px-3 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-semibold"
-              >
-                Copy
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <WhatsAppDispatchModal
+        isOpen={whatsAppModalOpen}
+        onClose={() => setWhatsAppModalOpen(false)}
+        target={whatsAppTarget}
+        batchRecipients={whatsAppBatch}
+        contextModule="naya"
+        storeName="Mudalali Wholesale & Retail"
+      />
 
       {/* New Debtor Modal */}
       {isNewDebtorModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
                 Register New Credit Debtor (ණය ගැතියා)
               </h3>
               <button
                 onClick={() => setIsNewDebtorModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+                aria-label="Close new debtor modal"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -669,7 +692,7 @@ export const NayaBookView: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Phone (07x-xxxxxxx) *
@@ -710,7 +733,7 @@ export const NayaBookView: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Branch

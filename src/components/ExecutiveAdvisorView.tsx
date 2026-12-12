@@ -243,9 +243,12 @@ export const ExecutiveAdvisorView: React.FC = () => {
       if (data.answer) {
         setAiAnswer(data.answer);
       } else {
-        // Fallback message handled in UI
+        const topDebtor = unpaidCreditDebtors[0];
+        const recoveryAdvice = topDebtor
+          ? `Prioritize recovering the Rs. ${topDebtor.totalOutstanding.toLocaleString()} owed by ${topDebtor.name} before committing to major unhedged stock purchases.`
+          : 'Maintain cash reserves before committing to major unhedged stock purchases.';
         setAiAnswer(
-          `Sri Lankan SME Assessment:\n\n• Current Realized Cash Collections: Rs. ${totalActuallyCollected.toLocaleString()}\n• Immediate Supplier Liabilities: Rs. ${totalSupplierOwed.toLocaleString()}\n• Net Safe Liquidity Buffer: Rs. ${netSafeCapitalAvailable.toLocaleString()}\n\nRecommendation: Prioritize recovering the Rs. ${unpaidCreditDebtors[0]?.totalOutstanding.toLocaleString()} owed by ${unpaidCreditDebtors[0]?.name} before committing to major unhedged stock purchases.`
+          `Sri Lankan SME Assessment:\n\n• Current Realized Cash Collections: Rs. ${totalActuallyCollected.toLocaleString()}\n• Immediate Supplier Liabilities: Rs. ${totalSupplierOwed.toLocaleString()}\n• Net Safe Liquidity Buffer: Rs. ${netSafeCapitalAvailable.toLocaleString()}\n\nRecommendation: ${recoveryAdvice}`
         );
       }
     } catch (err) {
@@ -310,7 +313,7 @@ export const ExecutiveAdvisorView: React.FC = () => {
   ];
 
   return (
-    <div className="pb-24 max-w-7xl mx-auto space-y-5">
+    <div className="pb-28 lg:pb-12 max-w-7xl mx-auto space-y-5">
       {/* Executive Command Header */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-amber-950 text-white rounded-2xl p-4 sm:p-6 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -379,7 +382,7 @@ export const ExecutiveAdvisorView: React.FC = () => {
       </div>
 
       {/* 6 Executive Question Cards Bar */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {executiveQueries.map(q => {
           const Icon = q.icon;
           const isSelected = selectedQuery === q.id;
@@ -724,10 +727,12 @@ export const ExecutiveAdvisorView: React.FC = () => {
                 Top Margin Champion:
               </div>
               <div className="text-base font-black text-amber-900 dark:text-amber-100">
-                {marginRankedProducts[0]?.name}
+                {marginRankedProducts[0]?.name || 'No Products'}
               </div>
               <div className="text-xs text-amber-700 dark:text-amber-400 font-bold tabular-nums">
-                {marginRankedProducts[0]?.retailMarginPct.toFixed(1)}% Gross Margin (+{formatLKR(marginRankedProducts[0]?.retailProfit)}/unit)
+                {marginRankedProducts[0]
+                  ? `${marginRankedProducts[0].retailMarginPct.toFixed(1)}% Gross Margin (+${formatLKR(marginRankedProducts[0].retailProfit)}/unit)`
+                  : 'N/A'}
               </div>
             </div>
           </div>
@@ -995,7 +1000,7 @@ export const ExecutiveAdvisorView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <div className="p-3 bg-rose-50 dark:bg-rose-950/40 rounded-xl border border-rose-200 dark:border-rose-900 text-left sm:text-right">
                 <div className="text-xs font-semibold text-rose-800 dark:text-rose-300">
                   Total Supplier Debt:
@@ -1186,7 +1191,7 @@ export const ExecutiveAdvisorView: React.FC = () => {
               max={5000000}
               step={100000}
               value={simulatedPurchaseAmount}
-              onChange={e => setSimulatedPurchaseAmount(parseInt(e.target.value))}
+              onChange={e => setSimulatedPurchaseAmount(parseInt(e.target.value, 10) || 200000)}
               className="w-full accent-indigo-600 cursor-pointer"
             />
 

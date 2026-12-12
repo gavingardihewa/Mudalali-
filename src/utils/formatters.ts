@@ -1,14 +1,69 @@
 import { Language } from '../types';
 
 export const formatLKR = (amount: number, showDecimal: boolean = false): string => {
+  const safeAmount = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
   return new Intl.NumberFormat('en-LK', {
     style: 'currency',
     currency: 'LKR',
     minimumFractionDigits: showDecimal ? 2 : 0,
     maximumFractionDigits: showDecimal ? 2 : 0
   })
-    .format(amount)
+    .format(safeAmount)
     .replace('LKR', 'Rs.');
+};
+
+let idSequence = 0;
+
+export const createUniqueId = (prefix: string): string => {
+  idSequence = (idSequence + 1) % 100000;
+  return `${prefix}-${Date.now()}-${idSequence}`;
+};
+
+export const addMonthsClamped = (startDateStr: string, monthsToAdd: number): string => {
+  const parsed = /^\d{4}-\d{2}-\d{2}/.test(startDateStr)
+    ? new Date(`${startDateStr.slice(0, 10)}T00:00:00.000Z`)
+    : new Date(startDateStr);
+  const base = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  const year = base.getUTCFullYear();
+  const month = base.getUTCMonth();
+  const day = base.getUTCDate();
+
+  const targetMonthIndex = month + monthsToAdd;
+  const targetYear = year + Math.floor(targetMonthIndex / 12);
+  const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, daysInTargetMonth);
+
+  return new Date(Date.UTC(targetYear, normalizedMonth, clampedDay)).toISOString().split('T')[0];
+};
+
+export const copyTextToClipboard = async (text: string): Promise<boolean> => {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below for iOS Safari / Android WebView / restricted iframes
+  }
+  try {
+    if (typeof document === 'undefined') return false;
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 };
 
 export const cleanPhoneForWhatsApp = (phone: string): string => {
@@ -50,6 +105,49 @@ export const getCustomerReminderText = (
   if (lang === 'ta') return getTamilReminderText(customerName, amount, dueDate, storeName);
   if (lang === 'singlish') return getSinglishReminderText(customerName, amount, dueDate, storeName);
   return getEnglishReminderText(customerName, amount, dueDate, storeName);
+};
+
+export interface PaymentReceiptMessageParams {
+  lang: Language | 'singlish';
+  customerName: string;
+  amountPaid: number;
+  remainingBalance: number;
+  receiptNo: string;
+  paidDate: string;
+  storeName: string;
+  itemOrNote?: string;
+}
+
+export const getPaymentReceiptText = ({
+  lang,
+  customerName,
+  amountPaid,
+  remainingBalance,
+  receiptNo,
+  paidDate,
+  storeName,
+  itemOrNote
+}: PaymentReceiptMessageParams): string => {
+  const paidStr = `Rs. ${Math.max(0, amountPaid).toLocaleString('en-US')}`;
+  const balStr =
+    remainingBalance <= 0
+      ? lang === 'si'
+        ? 'සම්පූර්ණයෙන් ගෙවා ඇත (Rs. 0)'
+        : lang === 'ta'
+        ? 'முழுமையாக செலுத்தப்பட்டது (Rs. 0)'
+        : 'Settled in Full (Rs. 0)'
+      : `Rs. ${Math.max(0, remainingBalance).toLocaleString('en-US')}`;
+
+  if (lang === 'si') {
+    return `ගෞරවනීය ${customerName} මහතාණනි / මියනි,\n\n*නිල ගෙවීම් රිසිට්පත (${receiptNo})*\nගෙවූ මුදල: රු. ${Math.max(0, amountPaid).toLocaleString('en-US')}\nදිනය: ${paidDate}${itemOrNote ? `\nවිස්තරය: ${itemOrNote}` : ''}\nඉතිරි හිඟ මුදල: ${balStr}\n\nඅප හා ගනුදෙනු කිරීම ගැන ස්තූතියි!\n${storeName}`;
+  }
+  if (lang === 'ta') {
+    return `அன்பார்ந்த ${customerName} அவர்களுக்கு,\n\n*அதிகாரப்பூர்வ பணம் செலுத்திய ரசீது (${receiptNo})*\nசெலுத்திய தொகை: ரூ. ${Math.max(0, amountPaid).toLocaleString('en-US')}\nதிகதி: ${paidDate}${itemOrNote ? `\nவிபரம்: ${itemOrNote}` : ''}\nமீதி நிலுவை: ${balStr}\n\nஎங்களுடன் வியாபாரம் செய்தமைக்கு நன்றி!\n${storeName}`;
+  }
+  if (lang === 'singlish') {
+    return `Gaurawanwitha ${customerName},\n*Official Receipt (${receiptNo})*\nGewwa mudala: ${paidStr}\nDhinaya: ${paidDate}${itemOrNote ? `\nWisthara: ${itemOrNote}` : ''}\nIthiri higa mudala: ${balStr}\n\nSthuthi!\n${storeName}`;
+  }
+  return `Dear ${customerName},\n\n*Official Payment Receipt (${receiptNo})*\nAmount Received: ${paidStr}\nDate: ${paidDate}${itemOrNote ? `\nDetails: ${itemOrNote}` : ''}\nRemaining Balance: ${balStr}\n\nThank you for your prompt payment!\n${storeName}`;
 };
 
 export const TRANSLATIONS: Record<Language, Record<string, string>> = {

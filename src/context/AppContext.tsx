@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import { addMonthsClamped, createUniqueId } from '../utils/formatters';
 import {
   Branch,
   BranchId,
@@ -19,7 +20,8 @@ import {
   SupplierPayment,
   UserProfile,
   UserRole,
-  BackendAnalyticsReport
+  BackendAnalyticsReport,
+  BusinessDataSnapshot
 } from '../types';
 import {
   INITIAL_BRANCHES,
@@ -54,9 +56,9 @@ interface AppContextType {
   
   // Actions
   recordSale: (sale: Omit<Sale, 'id' | 'invoiceNo' | 'timestamp'>) => Sale;
-  recordCreditPayment: (customerId: string, amount: number, note?: string) => void;
+  recordCreditPayment: (customerId: string, amount: number, note?: string) => string;
   addCreditCustomer: (customer: Omit<CreditCustomer, 'id' | 'createdAt' | 'transactions' | 'totalOutstanding'>) => void;
-  recordInstalmentPayment: (planId: string, scheduleIndex: number, amount: number, collector: string) => void;
+  recordInstalmentPayment: (planId: string, scheduleIndex: number, amount: number, collector: string) => string;
   addInstalmentPlan: (plan: Omit<InstalmentPlan, 'id' | 'contractNo' | 'status' | 'schedules'>) => void;
   updateProductStock: (productId: string, branchId: BranchId, newQuantity: number) => void;
   updateProductMinStock: (productId: string, newMinLevel: number) => void;
@@ -90,6 +92,8 @@ interface AppContextType {
     }
   ) => void;
   resetAllData: () => void;
+  exportBusinessSnapshot: () => BusinessDataSnapshot;
+  restoreBusinessSnapshot: (snapshot: BusinessDataSnapshot) => void;
 
   // View Modal state for instant receipts & previews
   activeReceipt: Sale | null;
@@ -100,6 +104,8 @@ interface AppContextType {
   setIsTransferModalOpen: (open: boolean) => void;
   isAssistantModalOpen: boolean;
   setIsAssistantModalOpen: (open: boolean) => void;
+  isBackupModalOpen: boolean;
+  setIsBackupModalOpen: (open: boolean) => void;
   toast: { message: string; type: 'success' | 'error' | 'info' } | null;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   showBootScreen: boolean;
@@ -116,6 +122,7 @@ interface AppContextType {
     role: UserRole,
     options?: { pin?: string; quickDemoLogin?: boolean }
   ) => Promise<{ success: boolean; error?: string }>;
+  completeBiometricSession: (profile: UserProfile, token: string, label?: string) => void;
   logoutProfile: () => void;
 
   // Backend Calculations & Algorithms Engine
@@ -128,18 +135,97 @@ interface AppContextType {
 
 const STORAGE_KEY = 'mudalali_sme_os_v1';
 
+const DEFAULT_TRANSFERS: StockTransfer[] = [
+  {
+    id: 'tr-01',
+    transferNo: 'TR-2026-0012',
+    fromBranch: 'pettah',
+    toBranch: 'kandy',
+    items: [
+      { productId: 'prod-2', productName: 'Innovex 43" Smart Android FHD LED TV', productCode: 'ELEC-TV-43', quantity: 4 }
+    ],
+    requestDate: '2026-11-06 09:30 AM',
+    status: 'in-transit',
+    dispatchedBy: 'M. M. Farook',
+    notes: 'Dispatched via Fort Colombo train cargo'
+  }
+];
+
+const DEFAULT_DRAWER: DailyDrawer = {
+  branchId: 'pettah',
+  date: '2026-11-07',
+  openingCash: 50000,
+  totalCashSales: 48500,
+  totalCreditCollections: 35000,
+  totalInstalmentCollections: 23000,
+  totalCashExpenses: 3050,
+  expectedClosingCash: 153450,
+  actualClosingCash: 153450,
+  discrepancy: 0,
+  isClosed: false
+};
+
+const readStorageRaw = (key: string): string | null => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const readStorageJson = <T,>(key: string, fallback: T, requireArray = false): T => {
+  try {
+    const raw = readStorageRaw(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (requireArray && !Array.isArray(parsed)) return fallback;
+    if (!parsed || typeof parsed !== 'object') return fallback;
+    return parsed as T;
+  } catch {
+    return fallback;
+  }
+};
+
+const writeStorage = (key: string, value: string): void => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage quota or iOS Private Browsing SecurityError
+  }
+};
+
+const removeStorage = (key: string): void => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+};
+
+let refSequence = 100;
+const nextRefSuffix = (digits: number): string => {
+  refSequence = (refSequence + 1) % 900;
+  const tail = String(Date.now()).slice(-Math.max(1, digits - 2));
+  return `${tail}${String(refSequence).slice(-2)}`.slice(-digits);
+};
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [language, setLanguageState] = useState<Language>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_lang`);
+    const saved = readStorageRaw(`${STORAGE_KEY}_lang`);
     return (saved === 'si' || saved === 'ta' || saved === 'en') ? (saved as Language) : 'en';
   });
   const [showBootScreen, setShowBootScreen] = useState<boolean>(true);
 
   const [theme, setThemeState] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_theme`);
+    const saved = readStorageRaw(`${STORAGE_KEY}_theme`);
     if (saved === 'light' || saved === 'dark') return saved as ThemeMode;
     if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
       return 'dark';
@@ -149,7 +235,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const setTheme = (mode: ThemeMode) => {
     setThemeState(mode);
-    localStorage.setItem(`${STORAGE_KEY}_theme`, mode);
+    writeStorage(`${STORAGE_KEY}_theme`, mode);
   };
 
   const toggleTheme = () => {
@@ -157,6 +243,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   useEffect(() => {
+    if (typeof document === 'undefined') return;
     const root = document.documentElement;
     if (theme === 'dark') {
       root.classList.add('dark');
@@ -169,7 +256,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
-    localStorage.setItem(`${STORAGE_KEY}_lang`, lang);
+    writeStorage(`${STORAGE_KEY}_lang`, lang);
   };
 
   const completeBoot = (lang: Language) => {
@@ -184,107 +271,77 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [currentBranchId, setCurrentBranchId] = useState<'all' | BranchId>('pettah');
 
   const [branches] = useState<Branch[]>(INITIAL_BRANCHES);
-  const [products, setProducts] = useState<Product[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_products`);
-    return saved ? JSON.parse(saved) : INITIAL_PRODUCTS;
-  });
-  const [creditCustomers, setCreditCustomers] = useState<CreditCustomer[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_credit_cust`);
-    return saved ? JSON.parse(saved) : INITIAL_CREDIT_CUSTOMERS;
-  });
-  const [instalmentPlans, setInstalmentPlans] = useState<InstalmentPlan[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_instalment_plans`);
-    return saved ? JSON.parse(saved) : INITIAL_INSTALMENT_PLANS;
-  });
-  const [cheques, setCheques] = useState<Cheque[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_cheques`);
-    return saved ? JSON.parse(saved) : INITIAL_CHEQUES;
-  });
-  const [dailyExpenses, setDailyExpenses] = useState<DailyExpense[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_expenses`);
-    return saved ? JSON.parse(saved) : INITIAL_DAILY_EXPENSES;
-  });
-  const [sales, setSales] = useState<Sale[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_sales`);
-    return saved ? JSON.parse(saved) : [];
-  });
-  const [stockTransfers, setStockTransfers] = useState<StockTransfer[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_transfers`);
-    return saved ? JSON.parse(saved) : [
-      {
-        id: 'tr-01',
-        transferNo: 'TR-2026-0012',
-        fromBranch: 'pettah',
-        toBranch: 'kandy',
-        items: [
-          { productId: 'prod-2', productName: 'Innovex 43" Smart Android FHD LED TV', productCode: 'ELEC-TV-43', quantity: 4 }
-        ],
-        requestDate: '2026-11-06 09:30 AM',
-        status: 'in-transit',
-        dispatchedBy: 'M. M. Farook',
-        notes: 'Dispatched via Fort Colombo train cargo'
-      }
-    ];
-  });
-  const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_suppliers`);
-    return saved ? JSON.parse(saved) : INITIAL_SUPPLIERS;
-  });
+  const [products, setProducts] = useState<Product[]>(() =>
+    readStorageJson(`${STORAGE_KEY}_products`, INITIAL_PRODUCTS, true)
+  );
+  const [creditCustomers, setCreditCustomers] = useState<CreditCustomer[]>(() =>
+    readStorageJson(`${STORAGE_KEY}_credit_cust`, INITIAL_CREDIT_CUSTOMERS, true)
+  );
+  const [instalmentPlans, setInstalmentPlans] = useState<InstalmentPlan[]>(() =>
+    readStorageJson(`${STORAGE_KEY}_instalment_plans`, INITIAL_INSTALMENT_PLANS, true)
+  );
+  const [cheques, setCheques] = useState<Cheque[]>(() =>
+    readStorageJson(`${STORAGE_KEY}_cheques`, INITIAL_CHEQUES, true)
+  );
+  const [dailyExpenses, setDailyExpenses] = useState<DailyExpense[]>(() =>
+    readStorageJson(`${STORAGE_KEY}_expenses`, INITIAL_DAILY_EXPENSES, true)
+  );
+  const [sales, setSales] = useState<Sale[]>(() =>
+    readStorageJson(`${STORAGE_KEY}_sales`, [], true)
+  );
+  const [stockTransfers, setStockTransfers] = useState<StockTransfer[]>(() =>
+    readStorageJson(`${STORAGE_KEY}_transfers`, DEFAULT_TRANSFERS, true)
+  );
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() =>
+    readStorageJson(`${STORAGE_KEY}_suppliers`, INITIAL_SUPPLIERS, true)
+  );
 
   // Daily Drawer state
-  const [dailyDrawer, setDailyDrawer] = useState<DailyDrawer>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_drawer`);
-    return saved ? JSON.parse(saved) : {
-      branchId: 'pettah',
-      date: '2026-11-07',
-      openingCash: 50000,
-      totalCashSales: 48500,
-      totalCreditCollections: 35000,
-      totalInstalmentCollections: 23000,
-      totalCashExpenses: 3050,
-      expectedClosingCash: 153450,
-      actualClosingCash: 153450,
-      discrepancy: 0,
-      isClosed: false
-    };
-  });
+  const [dailyDrawer, setDailyDrawer] = useState<DailyDrawer>(() =>
+    readStorageJson(`${STORAGE_KEY}_drawer`, DEFAULT_DRAWER, false)
+  );
 
   // Modal controls
   const [activeReceipt, setActiveReceipt] = useState<Sale | null>(null);
   const [isDailyDrawerOpen, setIsDailyDrawerOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [isAssistantModalOpen, setIsAssistantModalOpen] = useState(false);
+  const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Auth Profile state (Accountant & Mudalali)
-  const [authToken, setAuthToken] = useState<string | null>(() =>
-    localStorage.getItem(`${STORAGE_KEY}_auth_token`)
-  );
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_auth_user`);
-    try {
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [isLoginScreenOpen, setIsLoginScreenOpen] = useState<boolean>(() => {
-    return !localStorage.getItem(`${STORAGE_KEY}_auth_user`);
-  });
+  // Auth Profile state (Accountant & Mudalali) — Bearer token kept strictly in JS memory
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [isLoginScreenOpen, setIsLoginScreenOpen] = useState<boolean>(true);
 
   // Backend Analytics state
   const [backendAnalytics, setBackendAnalytics] = useState<BackendAnalyticsReport | null>(null);
   const [isAnalyticsSyncing, setIsAnalyticsSyncing] = useState<boolean>(false);
   const [simulatedPurchaseAmount, setSimulatedPurchaseAmount] = useState<number>(2000000);
+  const analyticsSeqRef = useRef(0);
+  const analyticsAbortRef = useRef<AbortController | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToast({ message, type });
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToast(null);
+      toastTimerRef.current = null;
     }, 3500);
   };
 
-  // Verify persisted session token on startup
+  useEffect(() => {
+    removeStorage(`${STORAGE_KEY}_auth_token`);
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (analyticsAbortRef.current) analyticsAbortRef.current.abort();
+    };
+  }, []);
+
+  // Verify active Bearer token if held in memory
   useEffect(() => {
     if (!authToken) return;
     fetch('/api/auth/verify', {
@@ -294,19 +351,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       .then(data => {
         if (data?.valid && data.profile) {
           setCurrentUser(data.profile);
-          localStorage.setItem(`${STORAGE_KEY}_auth_user`, JSON.stringify(data.profile));
         } else {
           setCurrentUser(null);
           setAuthToken(null);
-          localStorage.removeItem(`${STORAGE_KEY}_auth_user`);
-          localStorage.removeItem(`${STORAGE_KEY}_auth_token`);
           setIsLoginScreenOpen(true);
         }
       })
       .catch(() => {
-        // Keep optimistic local session if offline
+        // Ignore transient offline errors
       });
-  }, []);
+  }, [authToken]);
 
   const loginWithProfile = async (
     role: UserRole,
@@ -326,8 +380,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (response.ok && data.success && data.profile && data.token) {
         setCurrentUser(data.profile);
         setAuthToken(data.token);
-        localStorage.setItem(`${STORAGE_KEY}_auth_user`, JSON.stringify(data.profile));
-        localStorage.setItem(`${STORAGE_KEY}_auth_token`, data.token);
         setIsLoginScreenOpen(false);
         showToast(
           `Signed in as ${data.profile.displayName} (${
@@ -343,16 +395,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const completeBiometricSession = (profile: UserProfile, token: string, label = 'FaceID / TouchID') => {
+    setCurrentUser(profile);
+    setAuthToken(token);
+    setIsLoginScreenOpen(false);
+    showToast(`Verified ${profile.displayName} via ${label}`, 'success');
+  };
+
   const logoutProfile = () => {
     setCurrentUser(null);
     setAuthToken(null);
-    localStorage.removeItem(`${STORAGE_KEY}_auth_user`);
-    localStorage.removeItem(`${STORAGE_KEY}_auth_token`);
+    removeStorage(`${STORAGE_KEY}_auth_user`);
+    removeStorage(`${STORAGE_KEY}_auth_token`);
     setIsLoginScreenOpen(true);
     showToast('Signed out. Select Accountant or Mudalali profile.', 'info');
   };
 
   const refreshBackendAnalytics = async (overridePurchaseAmount?: number) => {
+    const reqSeq = ++analyticsSeqRef.current;
+    if (analyticsAbortRef.current) {
+      analyticsAbortRef.current.abort();
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    analyticsAbortRef.current = controller;
+
     setIsAnalyticsSyncing(true);
     try {
       const response = await fetch('/api/analytics/compute', {
@@ -361,6 +427,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           'Content-Type': 'application/json',
           ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
         },
+        signal: controller?.signal,
         body: JSON.stringify({
           branches,
           products,
@@ -375,16 +442,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           branchScope: currentBranchId
         })
       });
-      if (response.ok) {
+      if (response.ok && reqSeq === analyticsSeqRef.current) {
         const data = await response.json();
-        if (data.ok && data.report) {
+        if (data.ok && data.report && reqSeq === analyticsSeqRef.current) {
           setBackendAnalytics(data.report);
         }
       }
-    } catch (err) {
-      console.error('Backend analytics sync failed:', err);
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        console.error('Backend analytics sync failed:', err);
+      }
     } finally {
-      setIsAnalyticsSyncing(false);
+      if (reqSeq === analyticsSeqRef.current) {
+        setIsAnalyticsSyncing(false);
+      }
     }
   };
 
@@ -407,44 +478,44 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     currentBranchId
   ]);
 
-  // Sync to LocalStorage
+  // Sync to LocalStorage safely
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_products`, JSON.stringify(products));
+    writeStorage(`${STORAGE_KEY}_products`, JSON.stringify(products));
   }, [products]);
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_credit_cust`, JSON.stringify(creditCustomers));
+    writeStorage(`${STORAGE_KEY}_credit_cust`, JSON.stringify(creditCustomers));
   }, [creditCustomers]);
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_instalment_plans`, JSON.stringify(instalmentPlans));
+    writeStorage(`${STORAGE_KEY}_instalment_plans`, JSON.stringify(instalmentPlans));
   }, [instalmentPlans]);
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_cheques`, JSON.stringify(cheques));
+    writeStorage(`${STORAGE_KEY}_cheques`, JSON.stringify(cheques));
   }, [cheques]);
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_expenses`, JSON.stringify(dailyExpenses));
+    writeStorage(`${STORAGE_KEY}_expenses`, JSON.stringify(dailyExpenses));
   }, [dailyExpenses]);
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_sales`, JSON.stringify(sales));
+    writeStorage(`${STORAGE_KEY}_sales`, JSON.stringify(sales));
   }, [sales]);
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_transfers`, JSON.stringify(stockTransfers));
+    writeStorage(`${STORAGE_KEY}_transfers`, JSON.stringify(stockTransfers));
   }, [stockTransfers]);
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_drawer`, JSON.stringify(dailyDrawer));
+    writeStorage(`${STORAGE_KEY}_drawer`, JSON.stringify(dailyDrawer));
   }, [dailyDrawer]);
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_suppliers`, JSON.stringify(suppliers));
+    writeStorage(`${STORAGE_KEY}_suppliers`, JSON.stringify(suppliers));
   }, [suppliers]);
 
   // Action: Record Sale (POS)
   const recordSale = (saleData: Omit<Sale, 'id' | 'invoiceNo' | 'timestamp'>): Sale => {
-    const invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
+    const invoiceNumber = `INV-${nextRefSuffix(6)}`;
     const now = new Date();
     const timestamp = now.toLocaleDateString('en-GB') + ' ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     const newSale: Sale = {
       ...saleData,
-      id: `sale-${Date.now()}`,
+      id: createUniqueId('sale'),
       invoiceNo: invoiceNumber,
       timestamp
     };
@@ -478,7 +549,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               totalOutstanding: updatedOutstanding,
               transactions: [
                 {
-                  id: `tx-${Date.now()}`,
+                  id: createUniqueId('tx'),
                   date: new Date().toISOString().split('T')[0],
                   type: 'sale',
                   amount: saleData.total,
@@ -498,9 +569,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // 3. If Cheque sale, add to cheques register
     if (saleData.paymentMethod === 'cheque' && saleData.paymentDetails?.chequeNumber) {
       const newCheque: Cheque = {
-        id: `chq-${Date.now()}`,
+        id: createUniqueId('chq'),
         chequeNumber: saleData.paymentDetails.chequeNumber,
-        bank: (saleData.paymentDetails.chequeBank as any) || 'Commercial Bank of Ceylon',
+        bank: (saleData.paymentDetails.chequeBank as Cheque['bank']) || 'Commercial Bank of Ceylon',
         branchName: 'Local Branch',
         amount: saleData.total,
         type: 'received',
@@ -530,8 +601,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Action: Record Credit Payment (Naya Potha)
-  const recordCreditPayment = (customerId: string, amount: number, note?: string) => {
-    const recNo = `REC-${Date.now().toString().slice(-5)}`;
+  const recordCreditPayment = (customerId: string, amount: number, note?: string): string => {
+    if (!Number.isFinite(amount) || amount <= 0) return '';
+    const recNo = `REC-${nextRefSuffix(5)}`;
     setCreditCustomers(prev =>
       prev.map(c => {
         if (c.id === customerId) {
@@ -542,7 +614,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             lastPaymentDate: new Date().toISOString().split('T')[0],
             transactions: [
               {
-                id: `tx-${Date.now()}`,
+                id: createUniqueId('tx'),
                 date: new Date().toISOString().split('T')[0],
                 type: 'payment',
                 amount,
@@ -564,13 +636,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       totalCreditCollections: prev.totalCreditCollections + amount,
       expectedClosingCash: prev.expectedClosingCash + amount
     }));
+    return recNo;
   };
 
   // Action: Add new debtor to Credit Book
   const addCreditCustomer = (customer: Omit<CreditCustomer, 'id' | 'createdAt' | 'transactions' | 'totalOutstanding'>) => {
     const newCust: CreditCustomer = {
       ...customer,
-      id: `cust-${Date.now()}`,
+      id: createUniqueId('cust'),
       createdAt: new Date().toISOString().split('T')[0],
       totalOutstanding: 0,
       transactions: []
@@ -579,8 +652,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Action: Record instalment payment (Wara Potha)
-  const recordInstalmentPayment = (planId: string, scheduleIndex: number, amount: number, collector: string) => {
-    const receiptNo = `WR-${Date.now().toString().slice(-4)}`;
+  const recordInstalmentPayment = (planId: string, scheduleIndex: number, amount: number, collector: string): string => {
+    if (!Number.isFinite(amount) || amount <= 0) return '';
+    const receiptNo = `WR-${nextRefSuffix(4)}`;
     setInstalmentPlans(prev =>
       prev.map(plan => {
         if (plan.id === planId) {
@@ -610,20 +684,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       totalInstalmentCollections: prev.totalInstalmentCollections + amount,
       expectedClosingCash: prev.expectedClosingCash + amount
     }));
+    return receiptNo;
   };
 
   // Action: Add new instalment plan (Hire purchase)
   const addInstalmentPlan = (plan: Omit<InstalmentPlan, 'id' | 'contractNo' | 'status' | 'schedules'>) => {
-    const contractNo = `WARA-${plan.branchId.toUpperCase().slice(0, 2)}-${Date.now().toString().slice(-4)}`;
+    const contractNo = `WARA-${plan.branchId.toUpperCase().slice(0, 2)}-${nextRefSuffix(4)}`;
     const schedules: InstalmentPlan['schedules'] = [];
-    const startDateObj = new Date(plan.startDate);
+    const safeMonths = Math.max(1, Math.min(120, Math.round(plan.periodMonths || 1)));
 
-    for (let i = 1; i <= plan.periodMonths; i++) {
-      const dueDate = new Date(startDateObj);
-      dueDate.setMonth(startDateObj.getMonth() + i);
+    for (let i = 1; i <= safeMonths; i++) {
       schedules.push({
         instalmentNumber: i,
-        dueDate: dueDate.toISOString().split('T')[0],
+        dueDate: addMonthsClamped(plan.startDate, i),
         amount: plan.monthlyAmount,
         paidAmount: 0,
         status: 'pending'
@@ -632,7 +705,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const newPlan: InstalmentPlan = {
       ...plan,
-      id: `hp-${Date.now()}`,
+      periodMonths: safeMonths,
+      id: createUniqueId('hp'),
       contractNo,
       status: 'active',
       schedules
@@ -687,21 +761,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addProduct = (product: Omit<Product, 'id'>) => {
     const newProduct: Product = {
       ...product,
-      id: `prod-${Date.now()}`
+      id: createUniqueId('prod')
     };
     setProducts(prev => [newProduct, ...prev]);
   };
 
   // Action: Inter-branch Stock Transfer
   const initiateStockTransfer = (fromBranch: BranchId, toBranch: BranchId, transferItems: { productId: string; quantity: number }[], notes?: string) => {
-    const transferNo = `TR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
+    if (fromBranch === toBranch) return;
+    const validItems = transferItems.filter(i => i.quantity > 0);
+    if (validItems.length === 0) return;
+
+    const transferNo = `TR-${new Date().getFullYear()}-${nextRefSuffix(4)}`;
     const now = new Date();
     const requestDate = now.toLocaleDateString('en-GB') + ' ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     // Deduct stock immediately from source branch
     setProducts(prev =>
       prev.map(p => {
-        const itemToTransfer = transferItems.find(i => i.productId === p.id);
+        const itemToTransfer = validItems.find(i => i.productId === p.id);
         if (itemToTransfer) {
           const current = p.stocks[fromBranch] || 0;
           return {
@@ -716,7 +794,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       })
     );
 
-    const fullItems = transferItems.map(ti => {
+    const fullItems = validItems.map(ti => {
       const p = products.find(prod => prod.id === ti.productId);
       return {
         productId: ti.productId,
@@ -727,14 +805,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
 
     const newTransfer: StockTransfer = {
-      id: `tr-${Date.now()}`,
+      id: createUniqueId('tr'),
       transferNo,
       fromBranch,
       toBranch,
       items: fullItems,
       requestDate,
       status: 'in-transit',
-      dispatchedBy: 'Store Manager',
+      dispatchedBy: currentUser?.displayName || 'Store Manager',
       notes
     };
 
@@ -771,9 +849,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Action: Cheques
   const addCheque = (cheque: Omit<Cheque, 'id'>) => {
+    if (!Number.isFinite(cheque.amount) || cheque.amount <= 0) return;
     const newCheque: Cheque = {
       ...cheque,
-      id: `chq-${Date.now()}`
+      id: createUniqueId('chq')
     };
     setCheques(prev => [newCheque, ...prev]);
   };
@@ -795,11 +874,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Action: Daily Expenses
   const addDailyExpense = (expense: Omit<DailyExpense, 'id' | 'timestamp'>) => {
+    if (!Number.isFinite(expense.amount) || expense.amount <= 0) return;
     const now = new Date();
     const timestamp = now.toLocaleDateString('en-GB') + ' ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const newExpense: DailyExpense = {
       ...expense,
-      id: `exp-${Date.now()}`,
+      id: createUniqueId('exp'),
       timestamp
     };
     setDailyExpenses(prev => [newExpense, ...prev]);
@@ -813,11 +893,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const closeDailyDrawer = (actualCash: number, closedBy: string) => {
-    const discrepancy = actualCash - dailyDrawer.expectedClosingCash;
+    if (!Number.isFinite(actualCash) || actualCash < 0) return;
     setDailyDrawer(prev => ({
       ...prev,
       actualClosingCash: actualCash,
-      discrepancy,
+      discrepancy: actualCash - prev.expectedClosingCash,
       isClosed: true,
       closedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       closedBy
@@ -837,7 +917,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addSupplier = (suppData: Omit<Supplier, 'id' | 'totalPurchases' | 'totalOutstanding' | 'orders' | 'payments'>) => {
     const newSupp: Supplier = {
       ...suppData,
-      id: `supp-${Date.now()}`,
+      id: createUniqueId('supp'),
       totalPurchases: 0,
       totalOutstanding: 0,
       orders: [],
@@ -856,14 +936,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     addToStockImmediately?: boolean;
   }) => {
     const poTotal = poData.items.reduce((sum, item) => sum + item.total, 0);
-    const poNumber = `PO-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
+    const poNumber = `PO-${new Date().getFullYear()}-${nextRefSuffix(4)}`;
     const today = new Date().toISOString().split('T')[0];
 
     const targetSupplier = suppliers.find(s => s.id === poData.supplierId);
     const supplierName = targetSupplier ? targetSupplier.companyName : 'Supplier';
 
     const newPO: PurchaseOrder = {
-      id: `po-${Date.now()}`,
+      id: createUniqueId('po'),
       poNumber,
       supplierId: poData.supplierId,
       supplierName,
@@ -929,9 +1009,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       poId?: string;
     }
   ) => {
+    if (!Number.isFinite(payment.amount) || payment.amount <= 0) return;
     const today = new Date().toISOString().split('T')[0];
     const newPayment: SupplierPayment = {
-      id: `spay-${Date.now()}`,
+      id: createUniqueId('spay'),
       supplierId,
       date: today,
       amount: payment.amount,
@@ -993,9 +1074,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (payment.paymentMethod === 'cheque' && payment.chequeNumber) {
       const supp = suppliers.find(s => s.id === supplierId);
       const newCheque: Cheque = {
-        id: `chq-${Date.now()}`,
+        id: createUniqueId('chq'),
         chequeNumber: payment.chequeNumber,
-        bank: (payment.bankName as any) || 'Commercial Bank of Ceylon',
+        bank: (payment.bankName as Cheque['bank']) || 'Commercial Bank of Ceylon',
         branchName: 'City Office',
         amount: payment.amount,
         type: 'issued',
@@ -1014,23 +1095,67 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const resetAllData = () => {
-    localStorage.removeItem(`${STORAGE_KEY}_products`);
-    localStorage.removeItem(`${STORAGE_KEY}_credit_cust`);
-    localStorage.removeItem(`${STORAGE_KEY}_instalment_plans`);
-    localStorage.removeItem(`${STORAGE_KEY}_cheques`);
-    localStorage.removeItem(`${STORAGE_KEY}_expenses`);
-    localStorage.removeItem(`${STORAGE_KEY}_sales`);
-    localStorage.removeItem(`${STORAGE_KEY}_transfers`);
-    localStorage.removeItem(`${STORAGE_KEY}_drawer`);
-    localStorage.removeItem(`${STORAGE_KEY}_suppliers`);
+    removeStorage(`${STORAGE_KEY}_products`);
+    removeStorage(`${STORAGE_KEY}_credit_cust`);
+    removeStorage(`${STORAGE_KEY}_instalment_plans`);
+    removeStorage(`${STORAGE_KEY}_cheques`);
+    removeStorage(`${STORAGE_KEY}_expenses`);
+    removeStorage(`${STORAGE_KEY}_sales`);
+    removeStorage(`${STORAGE_KEY}_transfers`);
+    removeStorage(`${STORAGE_KEY}_drawer`);
+    removeStorage(`${STORAGE_KEY}_suppliers`);
     setProducts(INITIAL_PRODUCTS);
     setCreditCustomers(INITIAL_CREDIT_CUSTOMERS);
     setInstalmentPlans(INITIAL_INSTALMENT_PLANS);
     setCheques(INITIAL_CHEQUES);
     setDailyExpenses(INITIAL_DAILY_EXPENSES);
     setSuppliers(INITIAL_SUPPLIERS);
+    setStockTransfers(DEFAULT_TRANSFERS);
+    setDailyDrawer(DEFAULT_DRAWER);
     setSales([]);
-    window.location.reload();
+    showToast('Demo business data reset to factory defaults.', 'info');
+  };
+
+  const exportBusinessSnapshot = (): BusinessDataSnapshot => ({
+    products,
+    creditCustomers,
+    instalmentPlans,
+    cheques,
+    sales,
+    stockTransfers,
+    dailyExpenses,
+    dailyDrawer,
+    suppliers,
+    settings: {
+      currentBranchId,
+      language,
+      theme
+    }
+  });
+
+  const restoreBusinessSnapshot = (snapshot: BusinessDataSnapshot) => {
+    setProducts(snapshot.products);
+    setCreditCustomers(snapshot.creditCustomers);
+    setInstalmentPlans(snapshot.instalmentPlans);
+    setCheques(snapshot.cheques);
+    setSales(snapshot.sales);
+    setStockTransfers(snapshot.stockTransfers);
+    setDailyExpenses(snapshot.dailyExpenses);
+    setDailyDrawer(snapshot.dailyDrawer);
+    setSuppliers(snapshot.suppliers);
+    if (snapshot.settings) {
+      if (snapshot.settings.currentBranchId) {
+        setCurrentBranchId(snapshot.settings.currentBranchId);
+      }
+      if (snapshot.settings.language) {
+        setLanguage(snapshot.settings.language);
+      }
+      if (snapshot.settings.theme) {
+        setTheme(snapshot.settings.theme);
+      }
+    }
+    setActiveReceipt(null);
+    showToast('Business data recovered cleanly from backup!', 'success');
   };
 
   return (
@@ -1074,6 +1199,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         createPurchaseOrder,
         recordSupplierPayment,
         resetAllData,
+        exportBusinessSnapshot,
+        restoreBusinessSnapshot,
         activeReceipt,
         setActiveReceipt,
         isDailyDrawerOpen,
@@ -1082,6 +1209,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setIsTransferModalOpen,
         isAssistantModalOpen,
         setIsAssistantModalOpen,
+        isBackupModalOpen,
+        setIsBackupModalOpen,
         toast,
         showToast,
         showBootScreen,
@@ -1093,6 +1222,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isLoginScreenOpen,
         setIsLoginScreenOpen,
         loginWithProfile,
+        completeBiometricSession,
         logoutProfile,
         backendAnalytics,
         isAnalyticsSyncing,

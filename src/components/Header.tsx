@@ -1,7 +1,7 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
 import { BranchId, Language } from '../types';
-import { Building2, Wallet, Sparkles, Sun, Moon, Calculator, Crown } from 'lucide-react';
+import { Building2, Wallet, Sparkles, Sun, Moon, Calculator, Crown, Cloud } from 'lucide-react';
 import { formatLKR } from '../utils/formatters';
 import { MudalaliLogo } from './MudalaliLogo';
 
@@ -19,11 +19,12 @@ export const Header: React.FC = () => {
     activeTab,
     setActiveTab,
     currentUser,
-    setIsLoginScreenOpen
+    setIsLoginScreenOpen,
+    setIsBackupModalOpen
   } = useApp();
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+    <header className="sticky top-0 z-30 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 pt-safe">
       <div className="w-full max-w-7xl mx-auto px-2.5 sm:px-4 py-1.5 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-4">
         {/* Zone 1: Mudalali OS Logo */}
         <MudalaliLogo
@@ -73,10 +74,23 @@ export const Header: React.FC = () => {
             ))}
           </div>
 
+          {/* Quick Cloud Backup & Vault Button (hidden on <640px mobile header to preserve fit; accessible in More menu on phones) */}
+          <button
+            onClick={() => setIsBackupModalOpen(true)}
+            className="hidden sm:flex min-h-[34px] items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+            title="Cloud Backup & Local File Cache"
+            aria-label="Cloud Backup and Recovery"
+          >
+            <Cloud className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span className="hidden lg:inline">
+              {language === 'si' ? 'උපස්ථය' : language === 'ta' ? 'காப்புப்பிரதி' : 'Backup'}
+            </span>
+          </button>
+
           {/* Quick Theme Toggle Button */}
           <button
             onClick={toggleTheme}
-            className="p-1 sm:p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-amber-400 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
+            className="min-w-[34px] min-h-[34px] p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-amber-400 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0 flex items-center justify-center"
             title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             aria-label="Toggle dark/light mode"
           >
@@ -90,7 +104,7 @@ export const Header: React.FC = () => {
           {/* Active Profile Switcher Button (Accountant / Mudalali) */}
           <button
             onClick={() => setIsLoginScreenOpen(true)}
-            className={`flex items-center gap-1 px-1.5 py-1 sm:px-2.5 sm:py-1.5 rounded-lg border text-[10px] sm:text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+            className={`min-h-[34px] flex items-center justify-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg border text-[10px] sm:text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               currentUser?.role === 'accountant'
                 ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:bg-sky-100'
                 : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-100'

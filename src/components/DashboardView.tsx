@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { formatLKR, cleanPhoneForWhatsApp, getSinhalaReminderText, getSinglishReminderText, getTamilReminderText, getCustomerReminderText } from '../utils/formatters';
+import { formatLKR, cleanPhoneForWhatsApp, getCustomerReminderText, copyTextToClipboard } from '../utils/formatters';
 import {
   TrendingUp,
   Wallet,
@@ -96,7 +96,7 @@ export const DashboardView: React.FC = () => {
       : branches.find(b => b.id === currentBranchId)?.name;
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="space-y-5 pb-28 lg:pb-10">
       {/* Mudalali OS Master Home Banner */}
       <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-amber-950/90 text-white rounded-3xl p-4 sm:p-6 shadow-md border border-slate-800/80 relative overflow-hidden">
         {/* Subtle background ambient glow */}
@@ -673,25 +673,26 @@ export const DashboardView: React.FC = () => {
 
       {/* WhatsApp Reminder Modal */}
       {activeReminderCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
                   <MessageCircle className="w-4 h-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
                     Send WhatsApp Reminder
                   </h3>
-                  <div className="text-xs text-slate-500">
+                  <div className="text-xs text-slate-500 truncate">
                     To: {activeReminderCustomer.name} ({activeReminderCustomer.phone})
                   </div>
                 </div>
               </div>
               <button
                 onClick={() => setActiveReminderCustomer(null)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold p-1"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 text-sm font-bold flex items-center justify-center shrink-0 cursor-pointer"
+                aria-label="Close modal"
               >
                 ✕
               </button>
@@ -776,8 +777,8 @@ export const DashboardView: React.FC = () => {
                 </span>
               </a>
               <button
-                onClick={() => {
-                  navigator.clipboard.writeText(
+                onClick={async () => {
+                  const ok = await copyTextToClipboard(
                     getCustomerReminderText(
                       reminderLang,
                       activeReminderCustomer.name,
@@ -786,9 +787,9 @@ export const DashboardView: React.FC = () => {
                       'Mudalali Stores'
                     )
                   );
-                  showToast('Reminder copied to clipboard!', 'success');
+                  showToast(ok ? 'Reminder copied to clipboard!' : 'Copy unavailable on this browser', ok ? 'success' : 'error');
                 }}
-                className="py-2.5 px-3 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold hover:bg-slate-200"
+                className="py-2.5 px-3 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold hover:bg-slate-200 cursor-pointer"
               >
                 Copy Text
               </button>

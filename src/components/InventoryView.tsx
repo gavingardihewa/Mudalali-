@@ -157,22 +157,23 @@ export const InventoryView: React.FC = () => {
 
   const handleCreateProduct = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCode || !newName || !newRetail) {
-      showToast('Please fill product code, name, and retail price.', 'error');
+    const parsedRetail = parseFloat(newRetail);
+    if (!newCode.trim() || !newName.trim() || !Number.isFinite(parsedRetail) || parsedRetail <= 0) {
+      showToast('Please fill valid product code, name, and positive retail price.', 'error');
       return;
     }
 
     addProduct({
-      code: newCode.toUpperCase(),
-      name: newName,
-      sinhalaName: newSinhalaName || undefined,
+      code: newCode.trim().toUpperCase(),
+      name: newName.trim(),
+      sinhalaName: newSinhalaName.trim() || undefined,
       category: newCategory,
-      costPrice: parseFloat(newCost) || 0,
-      wholesalePrice: parseFloat(newWholesale) || parseFloat(newRetail),
-      retailPrice: parseFloat(newRetail),
+      costPrice: Math.max(0, parseFloat(newCost) || 0),
+      wholesalePrice: Math.max(0, parseFloat(newWholesale) || parsedRetail),
+      retailPrice: parsedRetail,
       unit: newUnit,
       stocks: initialBranchStocks,
-      minStockLevel: parseInt(newMinLevel) || 5
+      minStockLevel: Math.max(1, parseInt(newMinLevel, 10) || 5)
     });
 
     setIsAddModalOpen(false);
@@ -187,7 +188,7 @@ export const InventoryView: React.FC = () => {
   };
 
   return (
-    <div className="pb-24 max-w-7xl mx-auto space-y-4">
+    <div className="pb-28 lg:pb-12 max-w-7xl mx-auto space-y-4">
       {/* Header Banner */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -572,22 +573,23 @@ export const InventoryView: React.FC = () => {
 
       {/* Threshold Setting Modal */}
       {editingThresholdProduct && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-sm w-full animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-sm w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
                   <SlidersHorizontal className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate">
                   Preset Low Stock Alert Threshold
                 </h3>
               </div>
               <button
                 onClick={() => setEditingThresholdProduct(null)}
-                className="w-7 h-7 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer shrink-0"
+                aria-label="Close threshold modal"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -667,17 +669,18 @@ export const InventoryView: React.FC = () => {
 
       {/* Stock Adjustment Modal */}
       {adjustingProduct && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-sm w-full animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-sm w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
                 Adjust Physical Stock
               </h3>
               <button
                 onClick={() => setAdjustingProduct(null)}
-                className="w-7 h-7 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 cursor-pointer"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+                aria-label="Close adjustment modal"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -738,22 +741,23 @@ export const InventoryView: React.FC = () => {
 
       {/* Add New Product Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
                 Add New Product / SKU to Catalog
               </h3>
               <button
                 onClick={() => setIsAddModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 cursor-pointer"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+                aria-label="Close add product modal"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <form onSubmit={handleCreateProduct} className="space-y-3 my-4">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     SKU Code *
@@ -767,7 +771,7 @@ export const InventoryView: React.FC = () => {
                     className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono"
                   />
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Product Title (English) *
                   </label>
@@ -782,7 +786,7 @@ export const InventoryView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Sinhala Name (කඩේ නම)
@@ -801,7 +805,7 @@ export const InventoryView: React.FC = () => {
                   </label>
                   <select
                     value={newCategory}
-                    onChange={e => setNewCategory(e.target.value as any)}
+                    onChange={e => setNewCategory(e.target.value as Product['category'])}
                     className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold"
                   >
                     <option value="Electronics & Appliances">Electronics & Appliances</option>
@@ -814,7 +818,7 @@ export const InventoryView: React.FC = () => {
               </div>
 
               {/* Pricing breakdown & Alert Threshold */}
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Cost (Rs.)
@@ -874,17 +878,18 @@ export const InventoryView: React.FC = () => {
                 <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
                   Initial Stock Quantities by Branch:
                 </span>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {branches.map(b => (
                     <div key={b.id}>
                       <span className="text-[10px] text-slate-500 block truncate">{b.name.split(' ')[0]}</span>
                       <input
                         type="number"
+                        min="0"
                         value={initialBranchStocks[b.id] || 0}
                         onChange={e =>
                           setInitialBranchStocks(prev => ({
                             ...prev,
-                            [b.id]: parseInt(e.target.value) || 0
+                            [b.id]: Math.max(0, parseInt(e.target.value, 10) || 0)
                           }))
                         }
                         className="w-full px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-center tabular-nums"

@@ -30,65 +30,89 @@ export interface ComputeAnalyticsInput {
   branchScope?: 'all' | BranchId;
 }
 
-const REFERENCE_DATE_MS = Date.now();
+function safeNum(value: unknown, fallback: number = 0): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
 
-function daysBetweenDateString(dateStr?: string): number {
+function safeNonNeg(value: unknown, fallback: number = 0): number {
+  const n = safeNum(value, fallback);
+  return n < 0 ? 0 : n;
+}
+
+function daysBetweenDateString(dateStr: string | undefined, nowMs: number): number {
   if (!dateStr) return 90;
   const parsed = Date.parse(dateStr);
-  if (isNaN(parsed)) return 30;
-  const diff = Math.floor((REFERENCE_DATE_MS - parsed) / (1000 * 60 * 60 * 24));
+  if (Number.isNaN(parsed)) return 30;
+  const diff = Math.floor((nowMs - parsed) / (1000 * 60 * 60 * 24));
   return Math.max(0, diff);
 }
 
-function isWithinNextDays(dateStr: string, days: number): boolean {
+function isWithinNextDays(dateStr: string | undefined, days: number, nowMs: number): boolean {
+  if (!dateStr) return false;
   const parsed = Date.parse(dateStr);
-  if (isNaN(parsed)) return false;
-  const diffDays = (parsed - REFERENCE_DATE_MS) / (1000 * 60 * 60 * 24);
+  if (Number.isNaN(parsed)) return false;
+  const diffDays = (parsed - nowMs) / (1000 * 60 * 60 * 24);
   return diffDays >= -2 && diffDays <= days; // include recently matured pending items up to +N days
+}
+
+function addMonthsClampedIso(startDateStr: string | undefined, monthsToAdd: number): string {
+  const base = startDateStr ? new Date(`${startDateStr.split('T')[0]}T12:00:00Z`) : new Date();
+  const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
+  const targetYear = safeBase.getUTCFullYear();
+  const targetMonthIndex = safeBase.getUTCMonth() + monthsToAdd;
+  const day = safeBase.getUTCDate();
+
+  // Compute last day of target month cleanly without 29/30/31 rollover
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, lastDayOfTargetMonth);
+  const result = new Date(Date.UTC(targetYear, targetMonthIndex, clampedDay));
+  return result.toISOString().split('T')[0];
 }
 
 /**
  * Core Backend Financial Calculations & SME Algorithms Engine
  */
 export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendAnalyticsReport {
-  const {
-    branches = [],
-    products = [],
-    creditCustomers = [],
-    instalmentPlans = [],
-    cheques = [],
-    sales = [],
-    suppliers = [],
-    dailyDrawer,
-    dailyExpenses = [],
-    simulatedPurchaseAmount = 2000000,
-    branchScope = 'all'
-  } = input;
+  const nowMs = Date.now();
+  const raw = input && typeof input === 'object' ? input : ({} as ComputeAnalyticsInput);
+
+  const branches = Array.isArray(raw.branches) ? raw.branches : [];
+  const products = Array.isArray(raw.products) ? raw.products : [];
+  const creditCustomers = Array.isArray(raw.creditCustomers) ? raw.creditCustomers : [];
+  const instalmentPlans = Array.isArray(raw.instalmentPlans) ? raw.instalmentPlans : [];
+  const cheques = Array.isArray(raw.cheques) ? raw.cheques : [];
+  const sales = Array.isArray(raw.sales) ? raw.sales : [];
+  const suppliers = Array.isArray(raw.suppliers) ? raw.suppliers : [];
+  const dailyDrawer = raw.dailyDrawer && typeof raw.dailyDrawer === 'object' ? raw.dailyDrawer : undefined;
+  const dailyExpenses = Array.isArray(raw.dailyExpenses) ? raw.dailyExpenses : [];
+  const simulatedPurchaseAmount = safeNonNeg(raw.simulatedPurchaseAmount, 2000000);
+  const branchScope = raw.branchScope || 'all';
 
   const inScope = (branchId: BranchId) => branchScope === 'all' || branchId === branchScope;
 
-  const scopedCustomers = creditCustomers.filter(c => inScope(c.branchId));
-  const scopedPlans = instalmentPlans.filter(p => inScope(p.branchId));
-  const scopedCheques = cheques.filter(ch => inScope(ch.branchId));
-  const scopedSales = sales.filter(s => inScope(s.branchId));
-  const scopedExpenses = dailyExpenses.filter(e => inScope(e.branchId));
+  const scopedCustomers = creditCustomers.filter(c => c && inScope(c.branchId));
+  const scopedPlans = instalmentPlans.filter(p => p && inScope(p.branchId));
+  const scopedCheques = cheques.filter(ch => ch && inScope(ch.branchId));
+  const scopedSales = sales.filter(s => s && inScope(s.branchId));
+  const scopedExpenses = dailyExpenses.filter(e => e && inScope(e.branchId));
 
   // ---------------------------------------------------------------------------
   // 1. CASH FLOW & REALIZED COLLECTIONS ALGORITHM
   // ---------------------------------------------------------------------------
-  const posCashCollected = dailyDrawer?.totalCashSales || 0;
-  const creditCashCollected = dailyDrawer?.totalCreditCollections || 0;
-  const instalmentCashCollected = dailyDrawer?.totalInstalmentCollections || 0;
+  const posCashCollected = safeNonNeg(dailyDrawer?.totalCashSales, 0);
+  const creditCashCollected = safeNonNeg(dailyDrawer?.totalCreditCollections, 0);
+  const instalmentCashCollected = safeNonNeg(dailyDrawer?.totalInstalmentCollections, 0);
   const clearedCustomerCheques = scopedCheques
     .filter(c => c.type === 'received' && c.status === 'cleared')
-    .reduce((sum, c) => sum + c.amount, 0);
+    .reduce((sum, c) => sum + safeNonNeg(c.amount, 0), 0);
 
   const totalActuallyCollected =
     posCashCollected + creditCashCollected + instalmentCashCollected + clearedCustomerCheques;
 
   const pettyCashExpenses = Math.max(
-    dailyDrawer?.totalCashExpenses || 0,
-    scopedExpenses.reduce((sum, e) => sum + e.amount, 0)
+    safeNonNeg(dailyDrawer?.totalCashExpenses, 0),
+    scopedExpenses.reduce((sum, e) => sum + safeNonNeg(e.amount, 0), 0)
   );
 
   const cashConversionRatePct =
@@ -96,7 +120,7 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
       ? Number(((totalActuallyCollected / (totalActuallyCollected + pettyCashExpenses)) * 100).toFixed(1))
       : 100;
 
-  const currentCashInDrawer = dailyDrawer?.expectedClosingCash || 0;
+  const currentCashInDrawer = safeNum(dailyDrawer?.expectedClosingCash, 0);
 
   // ---------------------------------------------------------------------------
   // 2. DEBTOR CREDIT RISK SCORING ALGORITHM (0-100 SCALE)
@@ -104,15 +128,18 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
   const returnedCheques = scopedCheques.filter(c => c.status === 'returned');
 
   const riskAssessments: DebtorRiskAssessment[] = scopedCustomers
-    .filter(c => c.totalOutstanding > 0)
+    .filter(c => safeNonNeg(c.totalOutstanding, 0) > 0)
     .map(c => {
+      const outstanding = safeNonNeg(c.totalOutstanding, 0);
+      const limit = safeNonNeg(c.creditLimit, 0);
       const utilizationPct =
-        c.creditLimit > 0 ? Math.min(150, (c.totalOutstanding / c.creditLimit) * 100) : 100;
-      const daysSinceLastPayment = daysBetweenDateString(c.lastPaymentDate || c.createdAt);
+        limit > 0 ? Math.min(150, (outstanding / limit) * 100) : 100;
+      const daysSinceLastPayment = daysBetweenDateString(c.lastPaymentDate || c.createdAt, nowMs);
 
-      const customerReturnedCount = returnedCheques.filter(ch =>
-        ch.partyName.toLowerCase().includes(c.name.toLowerCase().split(' ')[0])
-      ).length;
+      const firstToken = (c.name || '').toLowerCase().split(' ')[0];
+      const customerReturnedCount = firstToken
+        ? returnedCheques.filter(ch => (ch.partyName || '').toLowerCase().includes(firstToken)).length
+        : 0;
 
       // Algorithmic scoring weights:
       // - Utilization (up to 40 pts)
@@ -141,12 +168,12 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
 
       return {
         customerId: c.id,
-        name: c.name,
-        phone: c.phone,
-        nicNumber: c.nicNumber,
+        name: c.name || 'Customer',
+        phone: c.phone || '',
+        nicNumber: c.nicNumber || 'N/A',
         branchId: c.branchId,
-        totalOutstanding: c.totalOutstanding,
-        creditLimit: c.creditLimit,
+        totalOutstanding: outstanding,
+        creditLimit: limit,
         utilizationPct: Number(utilizationPct.toFixed(1)),
         daysSinceLastPayment,
         returnedChequesCount: customerReturnedCount,
@@ -158,12 +185,17 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
     .sort((a, b) => b.riskScore - a.riskScore || b.totalOutstanding - a.totalOutstanding);
 
   const overdueInstalmentsList = scopedPlans.flatMap(plan =>
-    plan.schedules.filter(s => s.status === 'overdue').map(s => ({ plan, schedule: s }))
+    (Array.isArray(plan.schedules) ? plan.schedules : [])
+      .filter(s => s && s.status === 'overdue')
+      .map(s => ({ plan, schedule: s }))
   );
 
-  const totalCreditReceivables = scopedCustomers.reduce((s, c) => s + c.totalOutstanding, 0);
-  const totalOverdueInstalments = overdueInstalmentsList.reduce((s, item) => s + item.schedule.amount, 0);
-  const returnedChequesValue = returnedCheques.reduce((s, c) => s + c.amount, 0);
+  const totalCreditReceivables = scopedCustomers.reduce((s, c) => s + safeNonNeg(c.totalOutstanding, 0), 0);
+  const totalOverdueInstalments = overdueInstalmentsList.reduce(
+    (s, item) => s + safeNonNeg(item.schedule.amount, 0),
+    0
+  );
+  const returnedChequesValue = returnedCheques.reduce((s, c) => s + safeNonNeg(c.amount, 0), 0);
 
   // ---------------------------------------------------------------------------
   // 3. CHEQUE (PDC) LIQUIDITY PROJECTION & EXPOSURE ALGORITHM
@@ -175,16 +207,16 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
     c => c.type === 'issued' && (c.status === 'pending' || c.status === 'deposited')
   );
 
-  const totalPendingInflow = pendingReceivedCheques.reduce((s, c) => s + c.amount, 0);
-  const totalPendingOutflow = pendingIssuedCheques.reduce((s, c) => s + c.amount, 0);
+  const totalPendingInflow = pendingReceivedCheques.reduce((s, c) => s + safeNonNeg(c.amount, 0), 0);
+  const totalPendingOutflow = pendingIssuedCheques.reduce((s, c) => s + safeNonNeg(c.amount, 0), 0);
 
   const maturing7DaysInflow = pendingReceivedCheques
-    .filter(c => isWithinNextDays(c.maturityDate, 7))
-    .reduce((s, c) => s + c.amount, 0);
+    .filter(c => isWithinNextDays(c.maturityDate, 7, nowMs))
+    .reduce((s, c) => s + safeNonNeg(c.amount, 0), 0);
 
   const maturing7DaysOutflow = pendingIssuedCheques
-    .filter(c => isWithinNextDays(c.maturityDate, 7))
-    .reduce((s, c) => s + c.amount, 0);
+    .filter(c => isWithinNextDays(c.maturityDate, 7, nowMs))
+    .reduce((s, c) => s + safeNonNeg(c.amount, 0), 0);
 
   const net7DayChequeFlow = maturing7DaysInflow - maturing7DaysOutflow;
 
@@ -206,43 +238,53 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
   let totalSuggestedReorderCost = 0;
 
   const rankedProducts: ProductMarginMetric[] = products
+    .filter(Boolean)
     .map(p => {
-      const unitsInScope =
+      const stocksObj: Record<string, unknown> =
+        p.stocks && typeof p.stocks === 'object'
+          ? (p.stocks as unknown as Record<string, unknown>)
+          : {};
+      const unitsInScope: number =
         branchScope === 'all'
-          ? Object.values(p.stocks).reduce((a, b) => a + b, 0)
-          : p.stocks[branchScope] || 0;
+          ? Object.values(stocksObj).reduce<number>((a, b) => a + safeNonNeg(b, 0), 0)
+          : safeNonNeg(stocksObj[branchScope], 0);
 
-      const retailProfit = Math.max(0, p.retailPrice - p.costPrice);
-      const retailMarginPct = p.retailPrice > 0 ? (retailProfit / p.retailPrice) * 100 : 0;
-      const wholesaleProfit = Math.max(0, p.wholesalePrice - p.costPrice);
-      const wholesaleMarginPct = p.wholesalePrice > 0 ? (wholesaleProfit / p.wholesalePrice) * 100 : 0;
+      const costPrice = safeNonNeg(p.costPrice, 0);
+      const wholesalePrice = safeNonNeg(p.wholesalePrice, 0);
+      const retailPrice = safeNonNeg(p.retailPrice, 0);
+      const minStockLevel = Math.max(1, safeNonNeg(p.minStockLevel, 5));
 
-      const stockValueCost = unitsInScope * p.costPrice;
-      const stockValueRetail = unitsInScope * p.retailPrice;
+      const retailProfit = Math.max(0, retailPrice - costPrice);
+      const retailMarginPct = retailPrice > 0 ? (retailProfit / retailPrice) * 100 : 0;
+      const wholesaleProfit = Math.max(0, wholesalePrice - costPrice);
+      const wholesaleMarginPct = wholesalePrice > 0 ? (wholesaleProfit / wholesalePrice) * 100 : 0;
+
+      const stockValueCost = unitsInScope * costPrice;
+      const stockValueRetail = unitsInScope * retailPrice;
       const potentialProfit = unitsInScope * retailProfit;
 
       totalInventoryCostValue += stockValueCost;
       totalInventoryRetailValue += stockValueRetail;
 
       // Target safety stock = 2x minStockLevel per branch (or 4x across all 4 branches)
-      const threshold = branchScope === 'all' ? p.minStockLevel * 2 : p.minStockLevel;
-      const targetLevel = branchScope === 'all' ? p.minStockLevel * 4 : p.minStockLevel * 2;
+      const threshold = branchScope === 'all' ? minStockLevel * 2 : minStockLevel;
+      const targetLevel = branchScope === 'all' ? minStockLevel * 4 : minStockLevel * 2;
       const isLow = unitsInScope <= threshold;
       if (isLow) lowStockSkuCount += 1;
 
       const suggestedReorderUnits = isLow ? Math.max(1, targetLevel - unitsInScope) : 0;
-      const estimatedReorderCost = suggestedReorderUnits * p.costPrice;
+      const estimatedReorderCost = suggestedReorderUnits * costPrice;
       totalSuggestedReorderCost += estimatedReorderCost;
 
       return {
         id: p.id,
-        code: p.code,
-        name: p.name,
+        code: p.code || 'SKU',
+        name: p.name || 'Unnamed Product',
         category: p.category,
-        costPrice: p.costPrice,
-        wholesalePrice: p.wholesalePrice,
-        retailPrice: p.retailPrice,
-        unit: p.unit,
+        costPrice,
+        wholesalePrice,
+        retailPrice,
+        unit: p.unit || 'pcs',
         retailProfit,
         retailMarginPct: Number(retailMarginPct.toFixed(1)),
         wholesaleProfit,
@@ -265,25 +307,40 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
   // 5. BRANCH COMPOSITE HEALTH & ANOMALY DIAGNOSTICS ALGORITHM
   // ---------------------------------------------------------------------------
   const diagnostics: BranchDiagnostic[] = branches.map(b => {
-    const branchStockCount = products.reduce((sum, p) => sum + (p.stocks[b.id] || 0), 0);
-    const inventoryValueCost = products.reduce((sum, p) => sum + (p.stocks[b.id] || 0) * p.costPrice, 0);
-    const lowStockCount = products.filter(p => (p.stocks[b.id] || 0) <= p.minStockLevel).length;
-    const outOfStockCount = products.filter(p => (p.stocks[b.id] || 0) === 0).length;
+    const branchStockCount = products.reduce(
+      (sum, p) => sum + safeNonNeg(p?.stocks?.[b.id], 0),
+      0
+    );
+    const inventoryValueCost = products.reduce(
+      (sum, p) => sum + safeNonNeg(p?.stocks?.[b.id], 0) * safeNonNeg(p?.costPrice, 0),
+      0
+    );
+    const lowStockCount = products.filter(
+      p => safeNonNeg(p?.stocks?.[b.id], 0) <= Math.max(1, safeNonNeg(p?.minStockLevel, 5))
+    ).length;
+    const outOfStockCount = products.filter(p => safeNonNeg(p?.stocks?.[b.id], 0) === 0).length;
 
-    const branchDebtors = creditCustomers.filter(c => c.branchId === b.id);
-    const creditTotal = branchDebtors.reduce((s, c) => s + c.totalOutstanding, 0);
+    const branchDebtors = creditCustomers.filter(c => c && c.branchId === b.id);
+    const creditTotal = branchDebtors.reduce((s, c) => s + safeNonNeg(c.totalOutstanding, 0), 0);
 
-    const branchPlans = instalmentPlans.filter(p => p.branchId === b.id);
-    const overduePlanList = branchPlans.filter(p => p.schedules.some(s => s.status === 'overdue'));
+    const branchPlans = instalmentPlans.filter(p => p && p.branchId === b.id);
+    const overduePlanList = branchPlans.filter(
+      p => Array.isArray(p.schedules) && p.schedules.some(s => s && s.status === 'overdue')
+    );
     const overdueInstalmentAmount = overduePlanList.reduce(
       (sum, plan) =>
-        sum + plan.schedules.filter(s => s.status === 'overdue').reduce((a, s) => a + s.amount, 0),
+        sum +
+        (plan.schedules || [])
+          .filter(s => s && s.status === 'overdue')
+          .reduce((a, s) => a + safeNonNeg(s.amount, 0), 0),
       0
     );
 
-    const branchReturnedCheques = cheques.filter(c => c.branchId === b.id && c.status === 'returned').length;
-    const branchSales = sales.filter(s => s.branchId === b.id);
-    const salesRevenue = branchSales.reduce((s, sale) => s + sale.total, 0);
+    const branchReturnedCheques = cheques.filter(
+      c => c && c.branchId === b.id && c.status === 'returned'
+    ).length;
+    const branchSales = sales.filter(s => s && s.branchId === b.id);
+    const salesRevenue = branchSales.reduce((s, sale) => s + safeNonNeg(sale.total, 0), 0);
 
     // Algorithmic Risk Score (higher = worse)
     const stockRisk = lowStockCount * 11 + outOfStockCount * 16;
@@ -347,7 +404,10 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
   // ---------------------------------------------------------------------------
   // 6. WORKING CAPITAL AFFORDABILITY & CASH-FLOW STRESS TEST ALGORITHM
   // ---------------------------------------------------------------------------
-  const committedSupplierDebt = suppliers.reduce((s, supp) => s + supp.totalOutstanding, 0);
+  const committedSupplierDebt = suppliers.reduce(
+    (s, supp) => s + safeNonNeg(supp?.totalOutstanding, 0),
+    0
+  );
   const committedLiabilities = committedSupplierDebt; // Supplier AP already encompasses issued PO commitments
   const estimatedBankCapital = 450000; // Base commercial bank float
   // Expected collections weighted conservatively at 60% of near-term recoverable credit + Wara
@@ -390,9 +450,11 @@ export function computeBusinessAnalytics(input: ComputeAnalyticsInput): BackendA
 
   // Estimate monthly turnover & 18% Sri Lankan VAT provision based on realized POS + collections
   const taxableSalesBasis =
-    scopedSales.reduce((s, sale) => s + sale.total, 0) + posCashCollected;
+    scopedSales.reduce((s, sale) => s + safeNonNeg(sale.total, 0), 0) + posCashCollected;
   const estimatedVatLiability = Math.round(taxableSalesBasis * 0.18);
-  const drawerVariance = dailyDrawer ? dailyDrawer.actualClosingCash - dailyDrawer.expectedClosingCash : 0;
+  const drawerVariance = dailyDrawer
+    ? safeNum(dailyDrawer.actualClosingCash, 0) - safeNum(dailyDrawer.expectedClosingCash, 0)
+    : 0;
 
   return {
     computedAt: new Date().toISOString(),
@@ -476,37 +538,40 @@ export function calculatePosBill(params: {
   customerCurrentOutstanding?: number;
   paymentMethod?: string;
 }) {
-  const {
-    items = [],
-    discountAmount = 0,
-    customerCreditLimit = 0,
-    customerCurrentOutstanding = 0,
-    paymentMethod = 'cash'
-  } = params;
+  const safeParams = params && typeof params === 'object' ? params : ({ items: [] } as Partial<typeof params>);
+  const items: CartItem[] = Array.isArray(safeParams.items) ? safeParams.items : [];
+  const discountAmount = safeNonNeg(safeParams.discountAmount, 0);
+  const customerCreditLimit = safeNonNeg(safeParams.customerCreditLimit, 0);
+  const customerCurrentOutstanding = safeNonNeg(safeParams.customerCurrentOutstanding, 0);
+  const paymentMethod = typeof safeParams.paymentMethod === 'string' ? safeParams.paymentMethod : 'cash';
 
   let subtotal = 0;
   let itemDiscounts = 0;
   let totalCostOfGoods = 0;
 
-  const lineBreakdown = items.map(item => {
-    const grossLine = item.unitPrice * item.quantity;
-    const lineDiscount = item.discount || 0;
-    const netLine = Math.max(0, grossLine - lineDiscount);
-    const lineCogs = (item.product?.costPrice || 0) * item.quantity;
+  const lineBreakdown = items
+    .filter(item => item && typeof item === 'object' && item.product && typeof item.product === 'object')
+    .map(item => {
+      const unitPrice = safeNonNeg(item.unitPrice, 0);
+      const quantity = safeNonNeg(item.quantity, 0);
+      const grossLine = unitPrice * quantity;
+      const lineDiscount = Math.min(grossLine, safeNonNeg(item.discount, 0));
+      const netLine = Math.max(0, grossLine - lineDiscount);
+      const lineCogs = safeNonNeg(item.product?.costPrice, 0) * quantity;
 
-    subtotal += grossLine;
-    itemDiscounts += lineDiscount;
-    totalCostOfGoods += lineCogs;
+      subtotal += grossLine;
+      itemDiscounts += lineDiscount;
+      totalCostOfGoods += lineCogs;
 
-    return {
-      productId: item.product.id,
-      code: item.product.code,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      netLine,
-      lineProfit: netLine - lineCogs
-    };
-  });
+      return {
+        productId: String(item.product.id || ''),
+        code: String(item.product.code || ''),
+        quantity,
+        unitPrice,
+        netLine,
+        lineProfit: netLine - lineCogs
+      };
+    });
 
   const totalDiscount = itemDiscounts + Math.max(0, discountAmount);
   const netTotal = Math.max(0, subtotal - totalDiscount);
@@ -544,30 +609,30 @@ export function calculateHirePurchaseSchedule(params: {
   monthlyInterestRatePct?: number;
   startDate?: string;
 }) {
-  const cashPrice = Math.max(0, Number(params.cashPrice) || 0);
-  const downPayment = Math.max(0, Number(params.downPayment) || 0);
-  const periodMonths = Math.max(1, Math.min(60, Number(params.periodMonths) || 6));
-  const monthlyRate = (Number(params.monthlyInterestRatePct ?? 2.5) || 2.5) / 100;
-  const startDateObj = params.startDate ? new Date(params.startDate) : new Date();
+  const safeParams = params && typeof params === 'object' ? params : ({} as any);
+  const cashPrice = safeNonNeg(safeParams.cashPrice, 0);
+  const rawDown = safeNonNeg(safeParams.downPayment, 0);
+  const downPayment = Math.min(cashPrice, rawDown);
+  const rawMonths = Math.round(safeNum(safeParams.periodMonths, 6));
+  const periodMonths = Math.max(1, Math.min(60, rawMonths));
+  const rawRate = safeNum(safeParams.monthlyInterestRatePct ?? 2.5, 2.5);
+  const monthlyRate = Math.max(0, Math.min(25, rawRate)) / 100;
 
   const principalFinanced = Math.max(0, cashPrice - downPayment);
   const totalInterestCharge = Math.round(principalFinanced * monthlyRate * periodMonths);
   const totalHireBalance = principalFinanced + totalInterestCharge;
-  const monthlyAmount = Math.ceil(totalHireBalance / periodMonths / 50) * 50; // Round neatly to nearest Rs. 50
+  const monthlyAmount =
+    totalHireBalance > 0 ? Math.ceil(totalHireBalance / periodMonths / 50) * 50 : 0; // Round neatly to nearest Rs. 50
   const totalHirePrice = downPayment + monthlyAmount * periodMonths;
   const effectiveAnnualRatePct = Number((monthlyRate * 12 * 100).toFixed(1));
 
-  const schedules = Array.from({ length: periodMonths }, (_, idx) => {
-    const due = new Date(startDateObj);
-    due.setMonth(startDateObj.getMonth() + idx + 1);
-    return {
-      instalmentNumber: idx + 1,
-      dueDate: due.toISOString().split('T')[0],
-      amount: monthlyAmount,
-      paidAmount: 0,
-      status: 'pending' as const
-    };
-  });
+  const schedules = Array.from({ length: periodMonths }, (_, idx) => ({
+    instalmentNumber: idx + 1,
+    dueDate: addMonthsClampedIso(safeParams.startDate, idx + 1),
+    amount: monthlyAmount,
+    paidAmount: 0,
+    status: 'pending' as const
+  }));
 
   return {
     cashPrice,

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { Supplier, PurchaseOrder, BranchId, SriLankanBank } from '../types';
+import { copyTextToClipboard } from '../utils/formatters';
 import {
   Building2,
   CalendarClock,
@@ -41,7 +42,11 @@ export const SupplierManagementView: React.FC = () => {
   const [activeSubTab, setActiveSubTab] = useState<'all' | 'deadlines' | 'orders' | 'payments'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
+  const selectedSupplier = useMemo(
+    () => (selectedSupplierId ? suppliers.find(s => s.id === selectedSupplierId) || null : null),
+    [suppliers, selectedSupplierId]
+  );
 
   // Modal controls
   const [isNewSupplierModalOpen, setIsNewSupplierModalOpen] = useState(false);
@@ -90,8 +95,14 @@ export const SupplierManagementView: React.FC = () => {
     return suppliers.reduce((sum, s) => sum + s.totalOutstanding, 0);
   }, [suppliers]);
 
+  const safeTime = (dateStr?: string) => {
+    if (!dateStr) return 0;
+    const t = new Date(dateStr).getTime();
+    return Number.isFinite(t) ? t : 0;
+  };
+
   const allOrders = useMemo(() => {
-    return suppliers.flatMap(s => s.orders).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    return suppliers.flatMap(s => s.orders).sort((a, b) => safeTime(b.date) - safeTime(a.date));
   }, [suppliers]);
 
   const allPayments = useMemo(() => {
@@ -100,18 +111,18 @@ export const SupplierManagementView: React.FC = () => {
         ...p,
         supplierName: s.companyName
       }))
-    ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    ).sort((a, b) => safeTime(b.date) - safeTime(a.date));
   }, [suppliers]);
 
   // Upcoming deadlines (unpaid/partially paid orders)
   const pendingOrders = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];
+    const nowMs = safeTime(today);
     return allOrders
       .filter(o => o.status !== 'paid' && o.paidAmount < o.totalAmount)
       .map(o => {
-        const due = new Date(o.dueDate);
-        const now = new Date(today);
-        const diffDays = Math.ceil((due.getTime() - now.getTime()) / (1000 * 3600 * 24));
+        const dueMs = safeTime(o.dueDate);
+        const diffDays = dueMs > 0 ? Math.ceil((dueMs - nowMs) / (1000 * 3600 * 24)) : 0;
         return {
           ...o,
           balance: o.totalAmount - o.paidAmount,
@@ -120,7 +131,7 @@ export const SupplierManagementView: React.FC = () => {
           isDueSoon: diffDays >= 0 && diffDays <= 7
         };
       })
-      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+      .sort((a, b) => safeTime(a.dueDate) - safeTime(b.dueDate));
   }, [allOrders]);
 
   const dueWithin7DaysAmount = useMemo(() => {
@@ -147,12 +158,13 @@ export const SupplierManagementView: React.FC = () => {
     });
   }, [suppliers, searchQuery, categoryFilter]);
 
-  // Helper: Copy text to clipboard
-  const handleCopyText = (text: string, label: string) => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(text);
-      showToast(`${label} copied: ${text}`, 'success');
-    }
+  // Helper: Copy text to clipboard (Apple iOS & Android safe)
+  const handleCopyText = async (text: string, label: string) => {
+    const ok = await copyTextToClipboard(text);
+    showToast(
+      ok ? `${label} copied: ${text}` : 'Copy unavailable on this device.',
+      ok ? 'success' : 'error'
+    );
   };
 
   // Handler: Add Supplier
@@ -206,10 +218,12 @@ export const SupplierManagementView: React.FC = () => {
     } else if (field === 'productName') {
       item.productName = value;
     } else if (field === 'quantity') {
-      item.quantity = Math.max(1, Number(value));
+      const num = Number(value);
+      item.quantity = Number.isFinite(num) ? Math.max(1, Math.floor(num)) : 1;
       item.total = item.quantity * item.unitCost;
     } else if (field === 'unitCost') {
-      item.unitCost = Math.max(0, Number(value));
+      const num = Number(value);
+      item.unitCost = Number.isFinite(num) ? Math.max(0, num) : 0;
       item.total = item.quantity * item.unitCost;
     }
     updated[index] = item;
@@ -290,7 +304,7 @@ export const SupplierManagementView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5 pb-20">
+    <div className="space-y-5 pb-28 lg:pb-12">
       {/* Top Banner & KPI Strip */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
@@ -355,7 +369,7 @@ export const SupplierManagementView: React.FC = () => {
         </div>
 
         {/* Metric Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-5">
           <div className="p-4 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50">
             <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-400 flex items-center justify-between">
               <span>
@@ -657,7 +671,7 @@ export const SupplierManagementView: React.FC = () => {
                 {/* Footer Buttons */}
                 <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                   <button
-                    onClick={() => setSelectedSupplier(supplier)}
+                    onClick={() => setSelectedSupplierId(supplier.id)}
                     className="text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-amber-600 flex items-center gap-1"
                   >
                     <span>View History ({supplier.orders.length} POs)</span>
@@ -1018,8 +1032,8 @@ export const SupplierManagementView: React.FC = () => {
 
       {/* MODAL: VIEW SUPPLIER HISTORY & PROFILE */}
       {selectedSupplier && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6 animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full max-h-[90dvh] overflow-y-auto border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6 animate-in zoom-in-95 duration-200">
             <div className="flex items-start justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -1033,8 +1047,8 @@ export const SupplierManagementView: React.FC = () => {
                 </div>
               </div>
               <button
-                onClick={() => setSelectedSupplier(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+                onClick={() => setSelectedSupplierId(null)}
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1087,7 +1101,7 @@ export const SupplierManagementView: React.FC = () => {
                 <button
                   onClick={() => {
                     const supp = selectedSupplier;
-                    setSelectedSupplier(null);
+                    setSelectedSupplierId(null);
                     openPaymentModal(supp);
                   }}
                   className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-xs"
@@ -1146,8 +1160,8 @@ export const SupplierManagementView: React.FC = () => {
 
       {/* MODAL: ADD NEW SUPPLIER */}
       {isNewSupplierModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6 animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -1167,7 +1181,7 @@ export const SupplierManagementView: React.FC = () => {
               </div>
               <button
                 onClick={() => setIsNewSupplierModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1201,7 +1215,7 @@ export const SupplierManagementView: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Contact Person / Rep
@@ -1229,7 +1243,7 @@ export const SupplierManagementView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Email Address
@@ -1299,7 +1313,7 @@ export const SupplierManagementView: React.FC = () => {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] text-slate-500 mb-1">Account Number</label>
                     <input
@@ -1357,8 +1371,8 @@ export const SupplierManagementView: React.FC = () => {
 
       {/* MODAL: CREATE PURCHASE ORDER */}
       {isNewPOModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6 animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full max-h-[90dvh] overflow-y-auto border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -1378,14 +1392,14 @@ export const SupplierManagementView: React.FC = () => {
               </div>
               <button
                 onClick={() => setIsNewPOModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <form onSubmit={handleSavePO} className="space-y-4 mt-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Select Supplier *
@@ -1490,7 +1504,7 @@ export const SupplierManagementView: React.FC = () => {
                       className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 outline-none text-xs"
                     />
 
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div>
                         <label className="block text-[10px] text-slate-500">Qty</label>
                         <input
@@ -1583,8 +1597,8 @@ export const SupplierManagementView: React.FC = () => {
 
       {/* MODAL: RECORD SUPPLIER PAYMENT */}
       {isPaymentModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6 animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-6 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -1600,7 +1614,7 @@ export const SupplierManagementView: React.FC = () => {
               </div>
               <button
                 onClick={() => setIsPaymentModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

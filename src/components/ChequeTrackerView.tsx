@@ -62,7 +62,9 @@ export const ChequeTrackerView: React.FC = () => {
     else if (filterType === 'maturing_soon') {
       const today = new Date();
       const mat = new Date(chq.maturityDate);
-      const diffDays = Math.ceil((mat.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      const diffDays = isNaN(mat.getTime())
+        ? 999
+        : Math.ceil((mat.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
       matchesFilter = chq.status === 'pending' && diffDays >= 0 && diffDays <= 4;
     }
 
@@ -81,8 +83,9 @@ export const ChequeTrackerView: React.FC = () => {
 
   const handleCreateCheque = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNumber.trim() || !newAmount || !newParty.trim()) {
-      showToast('Please fill cheque number, amount, and party name.', 'error');
+    const parsedAmount = parseFloat(newAmount);
+    if (!newNumber.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !newParty.trim()) {
+      showToast('Please fill cheque number, a valid positive amount, and party name.', 'error');
       return;
     }
 
@@ -90,7 +93,7 @@ export const ChequeTrackerView: React.FC = () => {
       chequeNumber: newNumber.trim(),
       bank: newBank,
       branchName: newBranchName || 'City Branch',
-      amount: parseFloat(newAmount),
+      amount: parsedAmount,
       type: newType,
       partyName: newParty.trim(),
       partyPhone: newPartyPhone || undefined,
@@ -110,7 +113,7 @@ export const ChequeTrackerView: React.FC = () => {
   };
 
   return (
-    <div className="pb-24 max-w-7xl mx-auto space-y-4">
+    <div className="pb-28 lg:pb-12 max-w-7xl mx-auto space-y-4">
       {/* Header Banner */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -385,15 +388,15 @@ export const ChequeTrackerView: React.FC = () => {
 
       {/* Add New Cheque Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
                 Record New Cheque (චෙක්පතක් ඇතුළත් කිරීම)
               </h3>
               <button
                 onClick={() => setIsAddModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -426,7 +429,7 @@ export const ChequeTrackerView: React.FC = () => {
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Cheque Number *
@@ -476,7 +479,7 @@ export const ChequeTrackerView: React.FC = () => {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Bank Branch
@@ -503,7 +506,7 @@ export const ChequeTrackerView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Party Name (Customer / Supplier) *

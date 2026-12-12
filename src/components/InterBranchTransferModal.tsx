@@ -62,13 +62,21 @@ export const InterBranchTransferModal: React.FC = () => {
       return;
     }
 
-    // Verify stock availability in fromBranch
+    // Verify quantity bounds and stock availability in fromBranch
     for (const item of transferItems) {
       const prod = products.find(p => p.id === item.productId);
-      const available = prod?.stocks[fromBranch] || 0;
+      if (!prod) {
+        showToast('Please select a valid product for each transfer row.', 'error');
+        return;
+      }
+      if (!Number.isFinite(item.quantity) || item.quantity < 1) {
+        showToast(`Transfer quantity for ${prod.name} must be at least 1.`, 'error');
+        return;
+      }
+      const available = prod.stocks[fromBranch] || 0;
       if (item.quantity > available) {
         showToast(
-          `Insufficient stock for ${prod?.name}. Available: ${available} units.`,
+          `Insufficient stock for ${prod.name}. Available: ${available} units.`,
           'error'
         );
         return;
@@ -81,11 +89,11 @@ export const InterBranchTransferModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl max-w-2xl w-full max-h-[90dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-sky-500/10 text-sky-600 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-sky-500/10 text-sky-600 flex items-center justify-center shrink-0">
               <ArrowLeftRight className="w-5 h-5" />
             </div>
             <div>
@@ -99,7 +107,7 @@ export const InterBranchTransferModal: React.FC = () => {
           </div>
           <button
             onClick={() => setIsTransferModalOpen(false)}
-            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -218,7 +226,7 @@ export const InterBranchTransferModal: React.FC = () => {
           </div>
         ) : (
           <form onSubmit={handleInitiate} className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                   Source Branch (Dispatched From)
@@ -278,12 +286,12 @@ export const InterBranchTransferModal: React.FC = () => {
                   return (
                     <div
                       key={idx}
-                      className="flex items-center gap-2 p-2 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700"
+                      className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700"
                     >
                       <select
                         value={item.productId}
                         onChange={e => handleUpdateItem(idx, 'productId', e.target.value)}
-                        className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs"
+                        className="w-full sm:w-auto sm:flex-1 min-w-0 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs"
                       >
                         {products.map(p => (
                           <option key={p.id} value={p.id}>
@@ -292,13 +300,15 @@ export const InterBranchTransferModal: React.FC = () => {
                         ))}
                       </select>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 ml-auto sm:ml-0">
                         <input
                           type="number"
                           min={1}
-                          max={availableInSource}
+                          max={Math.max(1, availableInSource)}
                           value={item.quantity}
-                          onChange={e => handleUpdateItem(idx, 'quantity', parseInt(e.target.value) || 1)}
+                          onChange={e =>
+                            handleUpdateItem(idx, 'quantity', Math.max(1, parseInt(e.target.value, 10) || 1))
+                          }
                           className="w-16 px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-center tabular-nums"
                         />
                         <span className="text-[11px] text-slate-400">units</span>
@@ -308,7 +318,7 @@ export const InterBranchTransferModal: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleRemoveItem(idx)}
-                          className="p-1.5 text-rose-500 hover:text-rose-700"
+                          className="p-2 text-rose-500 hover:text-rose-700"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
